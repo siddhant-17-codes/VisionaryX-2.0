@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from config.logger import setup_logger
 from core.exceptions import (
@@ -13,7 +13,7 @@ from core.exceptions import (
 )
 from core.rate_limit import gemini_limit, upload_limit
 from core.storage import update_session_pdf
-from core.vector_store import indexed_files, load_indexed_documents
+from core.vector_store import indexed_files, load_indexed_documents, without_file
 from models.schemas import History, PDFQueryResponse, SessionRef, UserText
 from routers.deps import (
     MAX_DOCUMENT_BYTES,
@@ -58,6 +58,12 @@ class UploadResponse(BaseModel):
     files: list[str] = []                 # the files that were indexed
     skipped: list[SkippedFileOut] = []    # files that could not be read, with the reason
     saved: bool = True                    # False: kept in server memory only (storage unreachable)
+
+
+class RemoveFileRequest(BaseModel):
+    session_id: SessionRef
+    filename: str = Field(min_length=1, max_length=255)
+    chat_session_id: SessionRef | None = None
 
 
 class SampleRequest(BaseModel):
@@ -143,6 +149,34 @@ def upload_files(
         skipped=unsupported + [SkippedFileOut(filename=s.filename, reason=s.reason) for s in result.skipped],
         saved=result.persisted and linked,
     )
+
+
+@router.post("/remove", response_model=UploadResponse)
+def remove_file(request: RemoveFileRequest, owner: str = Depends(owner_id)):
+    """Take one file out of a conversation's files (a wrong upload). The other files'
+    passages are kept as they are; the old index is left untouched under its own id."""
+    chat_session = lookup_session(request.chat_session_id, owner)
+    base = load_indexed_documents(request.session_id, owner)
+    if base is None:
+        raise SessionNotFoundError(request.session_id)
+    files = indexed_files(base)
+    if request.filename not in files:
+        raise HTTPException(status_code=400, detail=f"{request.filename} isn't in this conversation.")
+    if len(files) == 1:
+        raise HTTPException(status_code=400, detail="This is the only file. Start a new conversation instead.")
+
+    session_id = str(uuid.uuid4())
+    indexed = without_file(session_id, owner, base, request.filename)
+    remaining = [f for f in files if f != request.filename]
+    linked = chat_session is None
+    if chat_session not in (None, UNREACHABLE):
+        try:
+            update_session_pdf(chat_session, session_id, remaining)
+            linked = True
+        except Exception as e:
+            logger.error(f"Could not link PDF session {session_id} to chat {request.chat_session_id}: {e}")
+    return UploadResponse(session_id=session_id, questions=[], files_processed=len(remaining), files=remaining,
+                          saved=indexed.persisted and linked)
 
 
 @router.post("/sample", response_model=UploadResponse, dependencies=[Depends(upload_limit)])

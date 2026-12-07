@@ -5,6 +5,7 @@ import SourcePanel from "../components/answer/SourcePanel";
 import ChatInput from "../components/chat/ChatInput";
 import { ErrorNotice, NotSavingNotice, WakingNotice } from "../components/feedback/ConversationNotices";
 import Notice from "../components/feedback/Notice";
+import { ChevronIcon, CloseIcon } from "../components/icons/Icons";
 import PDFUploader from "../components/pdf/PDFUploader";
 import { usePDF } from "../hooks/usePDF";
 
@@ -61,9 +62,32 @@ export default function PDFChat() {
   const shown = active && messages[active.index];
   const fileFor = useMemo(() => (name) => doc.fileObjects.find((f) => f.name === name), [doc.fileObjects]);
 
+  const [filesOpen, setFilesOpen] = useState(false);  // phones: the file list opens from "3 files"
+  const removable = files.length > 1 && !doc.uploading && !loading;
+  const remove = (name) => {
+    if (window.confirm(`Remove “${name}” from this conversation? Answers so far stay; new questions won’t use it.`)) {
+      doc.removeFile(name);
+    }
+  };
+  const tag = (f) => (
+    <span key={f} className="file-tag max-w-[280px] gap-1 pr-1" title={f}>
+      <span className="truncate">{f}</span>
+      {removable && (
+        <button type="button" onClick={() => remove(f)} aria-label={`Remove ${f}`}
+                className="flex-shrink-0 w-6 h-6 sm:w-5 sm:h-5 inline-flex items-center justify-center rounded-sm text-dim hover:text-ink hover:bg-raised border-0 bg-transparent cursor-pointer">
+          <CloseIcon size={12} />
+        </button>
+      )}
+    </span>
+  );
   const fileTags = <>
-    {files.map((f) => <span key={f} className="file-tag max-w-[260px] truncate hidden sm:inline-flex" title={f}>{f}</span>)}
-    {files.length > 0 && <span className="sm:hidden text-[14px] text-muted">{files.length} file{files.length > 1 ? "s" : ""}</span>}
+    <span className="hidden sm:contents">{files.map(tag)}</span>
+    {files.length > 0 && (
+      <button type="button" className="sm:hidden btn-quiet px-0 text-[14px]" aria-expanded={filesOpen}
+              onClick={() => setFilesOpen(!filesOpen)}>
+        {files.length} file{files.length > 1 ? "s" : ""} <ChevronIcon className={filesOpen ? "rotate-180" : ""} />
+      </button>
+    )}
   </>;
 
   return (
@@ -73,14 +97,18 @@ export default function PDFChat() {
           <h1 className="m-0 font-display text-[18px] font-semibold">Documents</h1>
           {fileTags}
         </div>
+        {filesOpen && files.length > 0 && (
+          <div className="sm:hidden basis-full flex flex-wrap gap-2">{files.map(tag)}</div>
+        )}
         {indexed && (
-          <div className="flex gap-2">
+          <div className="flex items-center gap-3">
+            <span className="text-[13px] text-dim whitespace-nowrap" aria-live="polite">{files.length} of {MAX_FILES} files</span>
             <input ref={fileInput} type="file" accept=".pdf,.docx" multiple className="hidden"
                    onChange={(e) => { const l = Array.from(e.target.files); e.target.value = ""; if (l.length) doc.addFiles(l, { add: true }); }} />
             <button type="button" className="btn-outline py-1.5 text-[14px]" onClick={() => fileInput.current.click()}
                     disabled={doc.uploading || files.length >= MAX_FILES}
                     title={files.length >= MAX_FILES ? `A conversation holds up to ${MAX_FILES} files. Start a new conversation for more.` : `Add more files to this conversation (up to ${MAX_FILES} in all)`}>
-              {doc.uploading ? "Adding…" : "Add files"}
+              {doc.uploading ? "Working…" : "Add files"}
             </button>
           </div>
         )}

@@ -266,3 +266,45 @@ def test_normal_text_keeps_the_plain_reading():
         def extract_text(self, extraction_mode="plain", **_):
             return "LAYOUT" if extraction_mode == "layout" else "The harvest was 1,870 tonnes in 2025."
     assert _safe_extract_text(Page()) == "The harvest was 1,870 tonnes in 2025."
+
+
+def test_removing_a_file_keeps_the_others_without_re_embedding(client, uploaded_pdf, monkeypatch):
+    added = _add(client, uploaded_pdf, HANDBOOK).json()
+    from langchain_community.embeddings import DeterministicFakeEmbedding
+
+    import core.embeddings
+
+    embedded = []
+
+    class Counting(DeterministicFakeEmbedding):
+        def embed_documents(self, texts):
+            embedded.extend(texts)
+            return super().embed_documents(texts)
+    monkeypatch.setattr(core.embeddings, "get_embeddings", lambda: Counting(size=64))
+    res = client.post("/api/pdf/remove", json={"session_id": added["session_id"], "filename": "lumen_ridge_report.pdf",
+                                               "chat_session_id": uploaded_pdf.chat_id})
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["files"] == ["harbor_lane_handbook.docx"]
+    assert embedded == []  # the remaining passages kept their vectors
+
+    from core.vector_store import load_indexed_documents
+    left = load_indexed_documents(body["session_id"], OWNER_HASH)
+    assert {d.metadata["source"] for d in left.docs} == {"harbor_lane_handbook.docx"}
+    assert left.store.index.ntotal == len(left.docs)
+    assert left.store.similarity_search("volunteer coordinator", k=1)  # still searchable
+    old = load_indexed_documents(added["session_id"], OWNER_HASH)
+    assert {d.metadata["source"] for d in old.docs} == {"lumen_ridge_report.pdf", "harbor_lane_handbook.docx"}
+    assert client.get(f"/api/sessions/{uploaded_pdf.chat_id}").json()["documents"] == ["harbor_lane_handbook.docx"]
+
+
+def test_the_last_file_cannot_be_removed(client, uploaded_pdf):
+    res = client.post("/api/pdf/remove", json={"session_id": uploaded_pdf.session_id,
+                                               "filename": "lumen_ridge_report.pdf"})
+    assert res.status_code == 400 and "only file" in res.json()["detail"]
+
+
+def test_removing_from_someone_elses_index_is_a_404(client, uploaded_pdf):
+    res = client.post("/api/pdf/remove", json={"session_id": uploaded_pdf.session_id, "filename": "x.pdf"},
+                      headers=STRANGER)
+    assert res.status_code == 404

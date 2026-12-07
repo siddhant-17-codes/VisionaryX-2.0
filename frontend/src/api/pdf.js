@@ -11,6 +11,10 @@ export const uploadPDFs = (files, chatSessionId = null, addTo = null) => {
   return client.post("/api/pdf/upload", form).then((r) => r.data);
 };
 
+/** Takes one file out of a conversation's files. Same shape as uploadPDFs. */
+export const removePDF = (sessionId, filename, chatSessionId = null) =>
+  client.post("/api/pdf/remove", { session_id: sessionId, filename, chat_session_id: chatSessionId }).then((r) => r.data);
+
 /** The two sample files, already indexed on the server: same shape as uploadPDFs. */
 export const openSamples = (chatSessionId = null) =>
   client.post("/api/pdf/sample", { chat_session_id: chatSessionId }).then((r) => r.data);
