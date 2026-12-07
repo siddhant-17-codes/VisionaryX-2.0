@@ -118,6 +118,7 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
       const show = (patch) => { draft = { ...draft, ...patch }; setMessages([...updated, draft]); };
       const final = await streamPDF(indexRef.current, question, history, chatRef.current, {
         retrieval: (retrieval) => show({ retrieval }),
+        look: () => { setPhase("looking"); show({ looking: true }); },  // a miss: reading more passages
         model: ({ model }) => { setPhase("writing"); show({ model }); },
         delta: ({ text }) => show({ content: draft.content + text }),
       }, { signal: controller.signal });

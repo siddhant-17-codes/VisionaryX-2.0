@@ -36,6 +36,7 @@ export const ExternalIcon = make(<><path d="M14 4h6v6M20 4l-9 9" /><path d="M18 
 export const ClockIcon = make(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></>, 16, 2.2);
 export const HourglassIcon = make(<path d="M7 3h10M7 21h10M8 3v3a4 4 0 0 0 8 0V3M8 21v-3a4 4 0 0 1 8 0v3" />, 16, 2.2);
 export const AlertIcon = make(<><circle cx="12" cy="12" r="9" /><path d="M12 7.5v5.5M12 16.5v.01" /></>, 16, 2.2);
+export const SearchIcon = make(<><circle cx="11" cy="11" r="6.5" /><path d="M20 20l-4.2-4.2" /></>, 16, 2);
 export const CheckIcon = make(<path d="M5 12.5l4.5 4.5L19 7.5" />, 16, 2.2);
 
 export function GithubIcon({ size = 16, color = "currentColor", className = "" }) {

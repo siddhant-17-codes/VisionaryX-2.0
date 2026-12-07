@@ -22,6 +22,12 @@ logger = setup_logger("visionaryx.rag")
 NO_MATCH = "No relevant content found in the uploaded documents."
 PASSAGES_ONLY = ("Written answers are paused until the AI quota resets. "
                  "These passages from your files match the question best.")
+# Said when even the second look finds nothing. It doesn't claim the file lacks the answer,
+# only that the search didn't reach it, and the closest passages are shown with it.
+NOT_FOUND = ("I couldn’t find this in your files. Here are the closest passages, in case the answer is there in "
+             "a form I couldn’t read, such as a table, a scan or an image. Asking with words the file itself uses "
+             "can also help.")
+WIDE_EACH, WIDE_FINAL = 16, 12  # the second look: more candidates, all of them sent to the model
 FOLLOW_UP_WORDS = 6  # "and the cost?" alone embeds poorly; search with the previous question too
 
 
@@ -155,6 +161,8 @@ class PreparedQuery:
     info: RetrievalInfo
     context: str
     early: PDFQueryResponse | None = None  # set when there is nothing to send to a model
+    indexed: object = None      # kept for the second look
+    search: str = ""
 
     @property
     def numbers(self) -> set[int]:
@@ -178,17 +186,52 @@ def prepare_query(session_id: str, owner_id: str, question: str, history: list[C
         logger.warning(f"Session not found: {session_id}")
         raise SessionNotFoundError(session_id)
 
-    found = retrieve(indexed, _search_text(question, history))
+    search = _search_text(question, history)
+    found = retrieve(indexed, search)
     if not found.passages:
         info = RetrievalInfo(mode=found.mode, passages=[])
         return PreparedQuery(question, history, [], info, "",
                              early=PDFQueryResponse(answer=NO_MATCH, citations=[], retrieval=info))
+    return _prepared(question, history, found, indexed, search)
 
+
+def _prepared(question, history, found, indexed, search) -> PreparedQuery:
     sources = _number_sources(found.kept)
     numbers = {_location(s.doc): s.number for s in sources}
     info = _retrieval_info(found.mode, found.passages, numbers)
     context = "\n\n".join(f"[{s.number}] ({s.label()})\n{s.text}" for s in sources)
-    return PreparedQuery(question, history, sources, info, context)
+    return PreparedQuery(question, history, sources, info, context, indexed=indexed, search=search)
+
+
+def is_miss(text: str) -> bool:
+    """The model said the passages don't hold the answer (and cited nothing)."""
+    return NOT_IN_DOCUMENTS.rstrip(".") in text and not _CITE.search(text)
+
+
+def could_be_miss(text: str) -> bool:
+    """While streaming: the text so far may still turn into the "not in the documents"
+    sentence, so it is held back rather than shown and then taken away."""
+    t = text.strip()
+    return NOT_IN_DOCUMENTS.startswith(t) or t.startswith(NOT_IN_DOCUMENTS.rstrip("."))
+
+
+def widen(prepared: PreparedQuery) -> PreparedQuery | None:
+    """The second look after a miss: more candidates, and every one goes to the model, so a
+    passage that ranked just below the cut (a table, an odd layout) still gets read.
+    None when it would read nothing new."""
+    if prepared.indexed is None:
+        return None
+    found = retrieve(prepared.indexed, prepared.search, WIDE_EACH, WIDE_FINAL, keep_all=True)
+    if sum(p.kept for p in found.passages) <= sum(len(s.passages) for s in prepared.sources):
+        return None
+    logger.info(f"Second look | {len(found.passages)} passages")
+    return _prepared(prepared.question, prepared.history, found, prepared.indexed, prepared.search)
+
+
+def not_found(prepared: PreparedQuery, model: str | None = None) -> PDFQueryResponse:
+    """Nothing found after the second look: say so plainly and show the closest passages."""
+    return PDFQueryResponse(answer=NOT_FOUND, citations=prepared.citations(set())[:3], kind="not_found",
+                            model=model, retrieval=prepared.info)
 
 
 def passages_only(prepared: PreparedQuery, error: Exception) -> PDFQueryResponse:
@@ -219,4 +262,16 @@ def query_documents(
         generated = query_with_context(question, prepared.context, history)
     except (LLMQuotaError, LLMUnavailableError) as e:
         return passages_only(prepared, e)
-    return finish(prepared, generated.text, generated.model)
+    if not is_miss(generated.text):
+        return finish(prepared, generated.text, generated.model)
+
+    wider = widen(prepared)
+    if wider is None:
+        return not_found(prepared, generated.model)
+    try:
+        second = query_with_context(question, wider.context, history)
+    except (LLMQuotaError, LLMUnavailableError):
+        return not_found(prepared, generated.model)
+    if is_miss(second.text):
+        return not_found(wider, second.model)
+    return finish(wider, second.text, second.model)

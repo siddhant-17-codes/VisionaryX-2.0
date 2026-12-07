@@ -128,3 +128,20 @@ describe("trace when the files hold no answer", () => {
     expect(screen.getByText(/none of them answers the question/)).toBeInTheDocument();
   });
 });
+
+describe("an answer the files didn't hold", () => {
+  it("says so without claiming the file lacks it, and offers the closest passages", async () => {
+    const message = {
+      role: "assistant", kind: "not_found",
+      content: "I couldn’t find this in your files. Here are the closest passages.",
+      citations: [{ number: 1, source: "ticket.pdf", page: 1, chunk: "Ticket Fare ₹ 490.00", cited: false }],
+      retrieval: { mode: "hybrid", passages: [] },
+    };
+    render(<DocAnswer message={message} onCite={() => {}} />);
+    expect(screen.getByText(/couldn’t find this in your files/)).toBeInTheDocument();
+    expect(screen.queryByText(/not available/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /How this answer was found/ })).not.toBeInTheDocument();
+    await userEvent.click(screen.getByText("Closest passages (1)"));
+    expect(screen.getByText("Ticket Fare ₹ 490.00")).toBeVisible();
+  });
+});

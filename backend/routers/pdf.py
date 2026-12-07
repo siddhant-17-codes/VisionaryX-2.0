@@ -26,7 +26,17 @@ from routers.deps import (
 )
 from routers.streaming import event, sse
 from services.gemini_service import stream_query_with_context
-from services.rag_service import finish, passages_only, prepare_query, process_files, query_documents
+from services.rag_service import (
+    could_be_miss,
+    finish,
+    is_miss,
+    not_found,
+    passages_only,
+    prepare_query,
+    process_files,
+    query_documents,
+    widen,
+)
 from services.sample_service import SAMPLE_FILES, SAMPLE_QUESTIONS, open_samples
 
 router = APIRouter(prefix="/api/pdf", tags=["pdf"])
@@ -172,21 +182,56 @@ def stream_pdf_query(request: PersistentPDFQueryRequest, owner: str = Depends(ow
     chat_session = lookup_session(request.chat_session_id, owner)
     prepared = prepare_query(request.session_id, owner, request.question, request.history)
 
+    def attempt(prep, out: dict):
+        """One model pass, streamed. Text that may still become the "not in the documents"
+        sentence is held back; out gets the text, the model and whether anything was shown."""
+        model, pieces = stream_query_with_context(request.question, prep.context, request.history)
+        out.update(model=model, parts=[], shown=False)
+        yield event("model", {"model": model})
+        held = ""
+        for piece in pieces:
+            out["parts"].append(piece)
+            if out["shown"]:
+                yield event("delta", {"text": piece})
+                continue
+            held += piece
+            if not could_be_miss(held):
+                out["shown"] = True
+                yield event("delta", {"text": held})
+        text = "".join(out["parts"])
+        if not out["shown"] and not is_miss(text) and text:
+            out["shown"] = True
+            yield event("delta", {"text": text})
+
     def events():
         yield event("retrieval", prepared.info)  # the trace shows while the answer is written
         if prepared.early:
             final = prepared.early
         else:
-            parts = []
+            out = {}
             try:
-                model, pieces = stream_query_with_context(request.question, prepared.context, request.history)
-                yield event("model", {"model": model})
-                for piece in pieces:
-                    parts.append(piece)
-                    yield event("delta", {"text": piece})
-                final = finish(prepared, "".join(parts), model)
+                yield from attempt(prepared, out)
+                text = "".join(out["parts"])
+                if not is_miss(text):
+                    final = finish(prepared, text, out["model"])
+                else:
+                    first_model = out["model"]
+                    wider = widen(prepared)
+                    final = None
+                    if wider is not None:
+                        yield event("look", {"passages": len(wider.info.passages)})
+                        yield event("retrieval", wider.info)
+                        try:
+                            yield from attempt(wider, out)
+                            text = "".join(out["parts"])
+                            final = (not_found(wider, out["model"]) if is_miss(text)
+                                     else finish(wider, text, out["model"]))
+                        except (LLMQuotaError, LLMUnavailableError):
+                            if out.get("shown"):
+                                raise
+                    final = final or not_found(prepared, first_model)
             except (LLMQuotaError, LLMUnavailableError) as e:
-                if parts:  # text already shown; say it stopped instead of swapping in passages
+                if out.get("shown"):  # text already shown; say it stopped instead of swapping in passages
                     yield event("error", {"error": e.message, "type": type(e).__name__})
                     return
                 final = passages_only(prepared, e)

@@ -131,6 +131,10 @@ class FakeGemini:
         self.configs: list = []
         self.error: Exception | None = None
         self.answer = answer
+        self.queue: list[str] = []  # answers for the next calls, in order; then `answer`
+
+    def _next(self) -> str:
+        return self.queue.pop(0) if self.queue else self.answer
 
     def generate_content(self, contents, config=None):
         self.prompts.append(flatten(contents))
@@ -140,7 +144,7 @@ class FakeGemini:
             raise self.error
         if "3 questions:" in self.prompts[-1]:
             return SimpleNamespace(text="What is A?\nWhat is B?\nWhat is C?")
-        return SimpleNamespace(text=self.answer)
+        return SimpleNamespace(text=self._next())
 
     def generate_content_stream(self, contents, config=None):
         """Like the SDK: the request is sent when iteration starts, so errors surface on next()."""
@@ -151,7 +155,7 @@ class FakeGemini:
         def pieces():
             if self.error:
                 raise self.error
-            words = self.answer.split(" ")
+            words = self._next().split(" ")
             for i, word in enumerate(words):
                 yield SimpleNamespace(text=word + (" " if i < len(words) - 1 else ""))
         return pieces()
