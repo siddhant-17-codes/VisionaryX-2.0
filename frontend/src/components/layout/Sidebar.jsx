@@ -1,4 +1,4 @@
-import { Link, NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useLocation, useNavigate } from "react-router-dom";
 import { useServiceStatus } from "../../api/status";
 import { useSessionContext } from "../../context/SessionContext";
 import Wordmark from "../brand/Wordmark";
@@ -30,6 +30,7 @@ function ServerLine() {
 export default function Sidebar({ onClose }) {
   const { sessions, historyError, removeSession } = useSessionContext();
   const navigate = useNavigate();
+  const location = useLocation();
 
   const openSession = (s) => {
     navigate(routeFor[s.mode] || "/workspace/chat", { state: { sessionId: s.id, restore: true } });
@@ -38,7 +39,13 @@ export default function Sidebar({ onClose }) {
   const remove = (s) => {
     if (window.confirm(`Delete “${s.title}”? This can’t be undone.`)) removeSession(s.id);
   };
-  const startNew = () => { navigate("/workspace/chat", { state: { fresh: Date.now() } }); onClose?.(); };
+  // In Documents, a new conversation is an empty Documents page (for a new set of files);
+  // anywhere else it is a new chat.
+  const startNew = () => {
+    const docs = location.pathname.startsWith("/workspace/pdf");
+    navigate(docs ? "/workspace/pdf" : "/workspace/chat", { state: { fresh: Date.now() } });
+    onClose?.();
+  };
 
   return (
     <aside className="w-[236px] h-full bg-side border-r border-rule flex flex-col gap-5 px-3 py-4 flex-shrink-0">

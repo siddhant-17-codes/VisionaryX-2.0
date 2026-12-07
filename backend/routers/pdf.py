@@ -4,9 +4,16 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from config.logger import setup_logger
-from core.exceptions import FileTooLargeError, LLMQuotaError, LLMUnavailableError, VisionaryXError
+from core.exceptions import (
+    FileTooLargeError,
+    LLMQuotaError,
+    LLMUnavailableError,
+    SessionNotFoundError,
+    VisionaryXError,
+)
 from core.rate_limit import gemini_limit, upload_limit
 from core.storage import update_session_pdf
+from core.vector_store import indexed_files, load_indexed_documents
 from models.schemas import History, PDFQueryResponse, SessionRef, UserText
 from routers.deps import (
     MAX_DOCUMENT_BYTES,
@@ -63,16 +70,29 @@ def upload_files(
     _: None = Depends(upload_limit),
     files: list[UploadFile] = File(...),
     chat_session_id: str | None = Form(None, max_length=64),
+    add_to: str | None = Form(None, max_length=64),
     owner: str = Depends(owner_id),
 ):
+    """New files make a new index; with `add_to`, they join that index's files
+    (up to MAX_DOCUMENTS in all) so one conversation can cover all of them."""
     if not files:
         raise HTTPException(status_code=400, detail="No files uploaded.")
     if len(files) > MAX_DOCUMENTS:
         raise FileTooLargeError(f"Upload at most {MAX_DOCUMENTS} files at a time.")
     chat_session = lookup_session(chat_session_id, owner)
 
+    base, existing = None, []
+    if add_to:
+        base = load_indexed_documents(add_to, owner)
+        if base is None:
+            raise SessionNotFoundError(add_to)
+        existing = indexed_files(base)
+
     file_data, unsupported = [], []
     for f in files:
+        if f.filename in existing:
+            unsupported.append(SkippedFileOut(filename=f.filename, reason="Already in this conversation."))
+            continue
         if _extension(f.filename) not in SUPPORTED_EXTENSIONS:
             unsupported.append(SkippedFileOut(
                 filename=f.filename,
@@ -80,15 +100,24 @@ def upload_files(
             continue
         file_data.append((read_capped(f, MAX_DOCUMENT_BYTES), f.filename))
     if not file_data:
+        if existing and len(unsupported) == len(files) and all(s.reason.startswith("Already") for s in unsupported):
+            raise HTTPException(status_code=400, detail="These files are already in this conversation.")
         raise HTTPException(status_code=400, detail=f"Unsupported file: {files[0].filename}. Upload PDF or DOCX only.")
+    if len(existing) + len(file_data) > MAX_DOCUMENTS:
+        room = MAX_DOCUMENTS - len(existing)
+        raise FileTooLargeError(
+            f"A conversation can hold {MAX_DOCUMENTS} files and this one has {len(existing)}. "
+            + (f"Add at most {room} more, or start a new conversation." if room
+               else "Start a new conversation for more."))
 
-    session_id = str(uuid.uuid4())
-    result = process_files(session_id, owner, file_data)
+    session_id = str(uuid.uuid4())  # a new id even when adding: the old index stays as it was
+    result = process_files(session_id, owner, file_data, base)
+    all_files = existing + result.indexed
 
     linked = chat_session is None
     if chat_session not in (None, UNREACHABLE):
         try:
-            update_session_pdf(chat_session, session_id, result.indexed)
+            update_session_pdf(chat_session, session_id, all_files)
             linked = True
             logger.info(f"Linked PDF session {session_id} to chat session {chat_session_id}")
         except Exception as e:
@@ -100,7 +129,7 @@ def upload_files(
         session_id=session_id,
         questions=result.questions,
         files_processed=len(result.indexed),
-        files=result.indexed,
+        files=all_files,
         skipped=unsupported + [SkippedFileOut(filename=s.filename, reason=s.reason) for s in result.skipped],
         saved=result.persisted and linked,
     )

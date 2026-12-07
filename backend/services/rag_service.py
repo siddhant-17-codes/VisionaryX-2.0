@@ -43,9 +43,10 @@ class ProcessedFiles:
     persisted: bool = True
 
 
-def process_files(session_id: str, owner_id: str, files: list[tuple[bytes, str]]) -> ProcessedFiles:
-    """Index every readable file. A file that can't be read is skipped with its reason;
-    only when none can be read does the upload fail."""
+def process_files(session_id: str, owner_id: str, files: list[tuple[bytes, str]],
+                  base=None) -> ProcessedFiles:
+    """Index every readable file (added to `base` when given). A file that can't be read
+    is skipped with its reason; only when none can be read does the upload fail."""
     chunked, skipped, first_error = [], [], None
     for file_bytes, filename in files:
         try:
@@ -58,7 +59,7 @@ def process_files(session_id: str, owner_id: str, files: list[tuple[bytes, str]]
         raise first_error
 
     try:
-        indexed = build_vector_store(session_id, owner_id, chunked)
+        indexed = build_vector_store(session_id, owner_id, chunked, base)
     except VisionaryXError:
         raise
     except Exception as e:

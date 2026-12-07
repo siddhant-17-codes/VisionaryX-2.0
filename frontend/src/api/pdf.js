@@ -2,10 +2,12 @@ import client from "./client";
 import { streamPost } from "./stream";
 
 // { session_id, questions, files, skipped: [{filename, reason}], saved }
-export const uploadPDFs = (files, chatSessionId = null) => {
+/** addTo: the index these files join (Add files in an open conversation). */
+export const uploadPDFs = (files, chatSessionId = null, addTo = null) => {
   const form = new FormData();
   files.forEach((f) => form.append("files", f));
   if (chatSessionId) form.append("chat_session_id", chatSessionId);
+  if (addTo) form.append("add_to", addTo);
   return client.post("/api/pdf/upload", form).then((r) => r.data);
 };
 

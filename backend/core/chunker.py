@@ -37,12 +37,42 @@ def extract_chunks_from_pdf(file_bytes: bytes) -> list[Chunk]:
         raise DocumentProcessingError(f"PDF extraction failed: {e}") from e
 
 
+# Short lowercase fragments that are real words; anything else that short is usually a
+# piece of a word split by the PDF's own spacing ("Paymen t De tails").
+_SHORT_WORDS = set("a an am as at be by do go he i if in is it me my no of on or so to up us we".split())
+
+
+def _broken_ratio(text: str) -> float:
+    words = re.findall(r"[A-Za-z]+", text)
+    if not words:
+        return 0.0
+    return sum(1 for w in words if len(w) <= 2 and w.islower() and w not in _SHORT_WORDS) / len(words)
+
+
+def _layout_text(page) -> str:
+    """pypdf's layout mode keeps a row on one line ("Total Fare ...   502.70"); the runs of
+    spaces it uses for positioning are collapsed so the passage reads normally."""
+    text = page.extract_text(extraction_mode="layout") or ""
+    lines = (re.sub(r"[ \t]{2,}", " ", line).strip() for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
 def _safe_extract_text(page) -> str:
     """Extract text from a PDF page, trying three pypdf strategies in turn."""
-    # Strategy 1 — standard extraction
+    # Strategy 1 — standard extraction. Forms and tickets made by some generators come out
+    # with words split apart and labels far from their values; there the layout reading is
+    # used instead (it would merge the columns of a two-column paper, so it isn't the default).
     try:
         text = page.extract_text()
         if text and text.strip():
+            plain_broken = _broken_ratio(text)
+            if plain_broken > 0.05:
+                try:
+                    layout = _layout_text(page)
+                    if layout and _broken_ratio(layout) < plain_broken / 2:
+                        return layout
+                except Exception:
+                    pass
             return text
     except Exception:
         pass

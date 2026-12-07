@@ -118,3 +118,13 @@ describe("DocAnswer", () => {
     expect(screen.getByRole("status")).toHaveTextContent("Finding the passages…");
   });
 });
+
+describe("trace when the files hold no answer", () => {
+  it("says what was checked instead of how the answer was found", async () => {
+    const retrieval = { mode: "hybrid", passages: [{ source: "t.pdf", page: 1, number: 1, match: "both", strength: 0.9, kept: true }] };
+    render(<TracePanel retrieval={retrieval} citations={[{ number: 1, cited: false }]} model="m" />);
+    await userEvent.click(screen.getByRole("button", { name: /What was checked/ }));
+    expect(screen.getByText(/1 read · none had the answer/)).toBeInTheDocument();
+    expect(screen.getByText(/none of them answers the question/)).toBeInTheDocument();
+  });
+});

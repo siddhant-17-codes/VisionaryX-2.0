@@ -13,6 +13,7 @@ export default function TracePanel({ retrieval, citations = [], model, defaultOp
 
   const cited = new Set(citations.filter((c) => c.cited).map((c) => c.number));
   const read = retrieval.passages.length;
+  const none = cited.size === 0;  // the files didn't hold the answer: say what was checked
 
   return (
     <section className="mt-4 border border-rule rounded-lg bg-panel">
@@ -21,10 +22,10 @@ export default function TracePanel({ retrieval, citations = [], model, defaultOp
                          bg-transparent border-0 cursor-pointer text-[14px] text-ink">
         <span className="flex items-center gap-2">
           <ChevronIcon className={`transition-transform duration-200 ${open ? "" : "-rotate-90"}`} />
-          How this answer was found
+          {none ? "What was checked" : "How this answer was found"}
         </span>
         <span className="font-mono text-[12px] text-muted">
-          {read} read · {cited.size} cited{model ? ` · ${model}` : ""}
+          {read} read · {none ? "none had the answer" : `${cited.size} cited`}{model ? ` · ${model}` : ""}
         </span>
       </button>
 
@@ -51,6 +52,12 @@ export default function TracePanel({ retrieval, citations = [], model, defaultOp
             <div className="mt-3.5 flex flex-wrap gap-2 font-mono text-[12px]">
               <span className="px-2 py-1 rounded-[5px] bg-ok/15 text-[#8FD9AE]">{model} · answered</span>
             </div>
+          )}
+          {none && (
+            <p className="mt-3.5 mb-0 text-[13px] leading-relaxed text-muted">
+              These are the closest passages in your files, and none of them answers the question. If the answer is
+              in a scanned page or an image, its text can’t be read from the file.
+            </p>
           )}
           <p className="mt-3 mb-0 text-[13px] leading-relaxed text-dim">
             {retrieval.mode === "keywords"

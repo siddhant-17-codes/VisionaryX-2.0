@@ -198,3 +198,71 @@ def test_suggested_questions_use_the_lite_chain_only(client, monkeypatch, gemini
 def test_pdf_answer_names_the_model(client, uploaded_pdf):
     res = client.post("/api/pdf/query", json={"session_id": uploaded_pdf.session_id, "question": "harvest"})
     assert res.json()["model"] == "fake-primary"
+
+
+def _add(client, uploaded_pdf, *files):
+    return client.post("/api/pdf/upload", files=[("files", f) for f in files],
+                       data={"chat_session_id": uploaded_pdf.chat_id, "add_to": uploaded_pdf.session_id})
+
+
+HANDBOOK = ("harbor_lane_handbook.docx", fixture_bytes("harbor_lane_handbook.docx"), DOCX)
+
+
+def test_added_files_join_the_conversations_files(client, uploaded_pdf, gemini):
+    res = _add(client, uploaded_pdf, HANDBOOK)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["files"] == ["lumen_ridge_report.pdf", "harbor_lane_handbook.docx"]
+    assert body["session_id"] != uploaded_pdf.session_id
+    session = client.get(f"/api/sessions/{uploaded_pdf.chat_id}").json()
+    assert session["session_id"] == body["session_id"]
+    assert session["documents"] == body["files"]
+
+    # One question now reaches passages from both files.
+    from core.vector_store import load_indexed_documents
+    sources = {d.metadata["source"] for d in load_indexed_documents(body["session_id"], OWNER_HASH).docs}
+    assert sources == {"lumen_ridge_report.pdf", "harbor_lane_handbook.docx"}
+    # The old index is left as it was.
+    old = {d.metadata["source"] for d in load_indexed_documents(uploaded_pdf.session_id, OWNER_HASH).docs}
+    assert old == {"lumen_ridge_report.pdf"}
+
+
+def test_adding_a_file_already_there_is_refused(client, uploaded_pdf):
+    res = _add(client, uploaded_pdf, ("lumen_ridge_report.pdf", fixture_bytes("lumen_ridge_report.pdf"), PDF))
+    assert res.status_code == 400
+    assert "already in this conversation" in res.json()["detail"]
+
+
+def test_a_conversation_holds_at_most_five_files(client, uploaded_pdf):
+    docs = [(f"copy_{i}.docx", fixture_bytes("harbor_lane_handbook.docx"), DOCX) for i in range(5)]
+    res = _add(client, uploaded_pdf, *docs)
+    assert res.status_code in (400, 413)
+    assert "this one has 1" in res.text and "at most 4 more" in res.text
+
+
+def test_adding_to_someone_elses_index_is_a_404(client, uploaded_pdf):
+    res = client.post("/api/pdf/upload", files=[("files", HANDBOOK)],
+                      data={"add_to": uploaded_pdf.session_id}, headers=STRANGER)
+    assert res.status_code == 404
+
+
+class _Page:
+    """A PDF page whose plain text comes out split, as some ticket and form generators make it."""
+    def extract_text(self, extraction_mode="plain", **_):
+        if extraction_mode == "layout":
+            return " Ticket Fare                        ₹ 490.00\n Total Fare (all inclusive)        ₹ 502.70\n"
+        return "Paymen t De tails\n₹ 490.00\n₹ 502.70\nTick et F are\nTotal F are (all inclusiv e)"
+
+
+def test_split_words_switch_to_the_layout_reading():
+    from core.chunker import _safe_extract_text
+    assert _safe_extract_text(_Page()) == "Ticket Fare ₹ 490.00\nTotal Fare (all inclusive) ₹ 502.70"
+
+
+def test_normal_text_keeps_the_plain_reading():
+    from core.chunker import _safe_extract_text
+
+    class Page:
+        def extract_text(self, extraction_mode="plain", **_):
+            return "LAYOUT" if extraction_mode == "layout" else "The harvest was 1,870 tonnes in 2025."
+    assert _safe_extract_text(Page()) == "The harvest was 1,870 tonnes in 2025."

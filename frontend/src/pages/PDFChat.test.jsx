@@ -72,16 +72,26 @@ describe("Documents", () => {
     expect(within(source).getByText("Section: Budget")).toBeInTheDocument();
   });
 
-  it("starts a new conversation for new files", async () => {
+  it("adds files to the open conversation and keeps its answers", async () => {
     pdfApi.openSamples.mockResolvedValue(SAMPLES);
-    pdfApi.uploadPDFs.mockResolvedValue({ ...SAMPLES, files: ["new.pdf"] });
-    sessionsApi.createSession.mockResolvedValueOnce({ id: "c1" }).mockResolvedValueOnce({ id: "c2" });
+    pdfApi.streamPDF.mockImplementation(answers({ answer: ANSWER, citations, retrieval, model: "m", kind: "answer", saved: true }));
+    pdfApi.uploadPDFs.mockResolvedValue({ ...SAMPLES, session_id: "i2", files: [...SAMPLES.files, "new.pdf"] });
     const { container } = page();
     await userEvent.click(screen.getByRole("button", { name: "Try it with sample files" }));
-    await screen.findByRole("button", { name: "New files" });
+    await userEvent.click(await screen.findByRole("button", { name: "When will it open?" }));
+    await screen.findByText("Answered by m");
     await userEvent.upload(container.querySelector("header input[type=file]"), new File(["x"], "new.pdf", { type: "application/pdf" }));
     await screen.findByText("new.pdf");
-    expect(pdfApi.uploadPDFs).toHaveBeenCalledWith(expect.any(Array), "c2");
+    expect(pdfApi.uploadPDFs).toHaveBeenCalledWith(expect.any(Array), "c1", "i1");  // same conversation, added to its index
+    expect(screen.getByText("Answered by m")).toBeInTheDocument();  // the answer so far stays
+    expect(screen.getByText("plan.docx")).toBeInTheDocument();
+  });
+
+  it("stops adding at five files", async () => {
+    pdfApi.openSamples.mockResolvedValue({ ...SAMPLES, files: ["1.pdf", "2.pdf", "3.pdf", "4.pdf", "5.pdf"] });
+    page();
+    await userEvent.click(screen.getByRole("button", { name: "Try it with sample files" }));
+    expect(await screen.findByRole("button", { name: "Add files" })).toBeDisabled();
   });
 
   it("opens the landing page's samples once, in a new conversation", async () => {
