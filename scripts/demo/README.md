@@ -1,7 +1,8 @@
 # `scripts/demo/`: recording the README demo
 
-Drives the real VisionaryX app in Chromium with Playwright: PDF Chat with both files in
-[`examples/`](../../examples/), General Chat, Image Query and Text to Image, in one take.
+Drives the real VisionaryX app in Chromium with Playwright: Documents with both files in
+[`examples/`](../../examples/) (the answer, its citations and "How this answer was found"),
+Chat, Images and Generate, in one take. Answers stream, so the recording shows them being written.
 Not product code, and kept out of the frontend's dependencies on purpose. The method is
 the one used for the author's Reflect project.
 
@@ -76,7 +77,7 @@ stays still for longer than a hold, and writes one-frame-per-second contact shee
 person to look at before the assets are used. Every cut and hold is in `edit.json`.
 
 Outputs in `docs/assets/`: four 1920×1080 screenshots, `visionaryx-demo.gif` (the 14 s of
-PDF Chat that end on the cited answer, 1280 px wide) and `visionaryx-demo.mp4`
+Documents that end on the cited answer, 1280 px wide) and `visionaryx-demo.mp4`
 (1920×1080, 25 fps). The mp4 is gitignored: it is uploaded to GitHub and linked from the
 README instead.
 
