@@ -2,8 +2,9 @@
 
 /** "1:30 PM today", "5:30 AM tomorrow", or "Tue 9:00 AM" further out. */
 export function localTime(input, now = new Date()) {
-  const when = input instanceof Date ? input : new Date(input);
-  if (Number.isNaN(when.getTime())) return "";
+  const raw = input instanceof Date ? input : new Date(input);
+  if (Number.isNaN(raw.getTime())) return "";
+  const when = new Date(Math.round(raw.getTime() / 60000) * 60000);  // 13:29:58 reads as 1:30 PM
   const time = when.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   const startOf = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((startOf(when) - startOf(now)) / 86400000);

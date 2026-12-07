@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
-import { serverStatus, wakeServer } from "../api/health";
+import { holdQuestion, serverStatus, wakeServer } from "../api/health";
 import { openSamples, streamPDF, uploadPDFs } from "../api/pdf";
 import { createSession, getSession } from "../api/sessions";
 import { parseApiError } from "../utils/errorHandler";
@@ -51,6 +51,7 @@ export function usePDF(restoreSessionId = null) {
     if (chatRef.current) return chatRef.current;
     try {
       chatRef.current = (await createSession("pdf")).id;
+      window.dispatchEvent(new Event("vx:sessions-changed"));
     } catch {
       setNotSaving(true);  // answers still work; this conversation just isn't kept
     }
@@ -67,6 +68,7 @@ export function usePDF(restoreSessionId = null) {
     if (!keepMessages) setMessages([]);
     setError(null);
     if (chatRef.current) localStorage.setItem(STORAGE_KEY, chatRef.current);
+    window.dispatchEvent(new Event("vx:sessions-changed"));  // the files name the conversation
   };
 
   const addFiles = async (list, { keepMessages = false } = {}) => {
@@ -101,7 +103,8 @@ export function usePDF(restoreSessionId = null) {
     try {
       if (serverStatus() !== "ready") {
         setPhase("waking");
-        await wakeServer();
+        const release = holdQuestion();
+        try { await wakeServer(); } finally { release(); }
         if (serverStatus() === "offline") throw new ApiError("Could not reach the server.");
       }
       setPhase("finding");
@@ -117,7 +120,7 @@ export function usePDF(restoreSessionId = null) {
         content: final.answer, citations: final.citations, model: final.model, retrieval: final.retrieval,
         kind: final.kind, resumesAt: final.resumes_at, streaming: false,
       });
-      setNotSaving(Boolean(chatRef.current) && final.saved === false);
+      setNotSaving(!chatRef.current || final.saved === false);
     } catch (e) {
       if (e?.name === "AbortError") return;
       setMessages(updated);

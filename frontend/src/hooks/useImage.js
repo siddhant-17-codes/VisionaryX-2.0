@@ -1,37 +1,39 @@
 import { useState } from "react";
-import { queryImage, generateImage } from "../api/image";
-import { reveal } from "../utils/reveal";
+import { generateImage, queryImage } from "../api/image";
+import { wakeServer } from "../api/health";
 
-// Image Query and Text to Image keep nothing on the server, so they create no
-// session: visiting them used to leave an empty "New chat" in the history (F5).
+// Image questions and generation keep nothing on the server, so they create no
+// session: visiting them never leaves an empty "New chat" in the history.
 
 export function useImageQuery() {
-  const [answer, setAnswer]   = useState("");
-  const [model, setModel]     = useState(null);
+  const [answer, setAnswer] = useState("");
+  const [model, setModel] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [error, setError]     = useState(null);
+  const [error, setError] = useState(null);
 
   const analyse = async (file, prompt) => {
-    setLoading(true); setError(null); setModel(null);
+    setLoading(true); setError(null); setAnswer(""); setModel(null);
     try {
+      await wakeServer();
       const result = await queryImage(file, prompt);
-      await reveal(result.answer, setAnswer);
+      setAnswer(result.answer);
       setModel(result.model || null);
-    } catch (e) { setError(e.message); }
+    } catch (e) { setError(e); }
     finally { setLoading(false); }
   };
 
-  return { answer, model, loading, error, analyse, reset: () => { setAnswer(""); setModel(null); } };
+  return { answer, model, loading, error, analyse, reset: () => { setAnswer(""); setModel(null); setError(null); } };
 }
 
 export function useImageGenerate() {
   const [imageB64, setImageB64] = useState(null);
-  const [loading, setLoading]   = useState(false);
-  const [error, setError]       = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
 
   const generate = async (prompt) => {
     setLoading(true); setError(null);
     try {
+      await wakeServer();
       setImageB64(await generateImage(prompt));
     } catch (e) { setError(e); }
     finally { setLoading(false); }

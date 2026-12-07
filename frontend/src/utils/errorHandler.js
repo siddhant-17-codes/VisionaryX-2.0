@@ -37,7 +37,7 @@ export function parseApiError(error) {
     const when = resumesAt ? localTime(resumesAt) : "the daily reset (midnight Pacific time)";
     return {
       type: "quota", kind: "limit", title: `AI answers are back at ${when}`,
-      message: "The free daily AI limit is used up. Your conversation is saved.",
+      message: "The free daily AI limit is used up. Your question is still here; ask again after the reset.",
       guidance: "Come back after the reset.", retryable: false, resumesAt,
     };
   }

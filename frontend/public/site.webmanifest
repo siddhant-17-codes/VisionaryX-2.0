@@ -1,0 +1,13 @@
+{
+  "name": "VisionaryX",
+  "short_name": "VisionaryX",
+  "description": "Ask your documents and see how every answer was found.",
+  "start_url": "/workspace/pdf",
+  "display": "standalone",
+  "background_color": "#0F1216",
+  "theme_color": "#0F1216",
+  "icons": [
+    { "src": "/apple-touch-icon.png", "sizes": "180x180", "type": "image/png" },
+    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+  ]
+}

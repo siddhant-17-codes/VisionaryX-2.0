@@ -36,6 +36,17 @@ function subscribe(listener) {
   return () => listeners.delete(listener);
 }
 
+// Pages holding a question for the waking server show their own notice; the global
+// banner steps aside meanwhile so the visitor doesn't read the same thing twice.
+let holding = 0;
+export function holdQuestion() {
+  holding += 1; listeners.forEach((l) => l());
+  return () => { holding = Math.max(0, holding - 1); listeners.forEach((l) => l()); };
+}
+export function useHolding() {
+  return useSyncExternalStore(subscribe, () => holding > 0);
+}
+
 export function useServerStatus() {
   return useSyncExternalStore(subscribe, () => status);
 }

@@ -27,7 +27,7 @@
   .btn-primary {
     @apply inline-flex items-center justify-center gap-2 bg-brand text-ground font-semibold text-[15px]
            px-4 py-2.5 rounded border-0 cursor-pointer transition-colors duration-150
-           hover:bg-brand-hover disabled:opacity-45 disabled:cursor-not-allowed;
+           hover:bg-brand-hover disabled:bg-raised disabled:text-dim disabled:cursor-not-allowed;
   }
   .btn-outline {
     @apply inline-flex items-center justify-center gap-2 bg-transparent text-ink font-medium text-[15px]

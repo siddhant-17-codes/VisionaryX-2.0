@@ -1,15 +1,17 @@
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import Wordmark from "../components/brand/Wordmark";
 
 export default function NotFound() {
-  const navigate = useNavigate();
   return (
-    <div className="flex flex-col items-center justify-center min-h-screen text-center px-8">
-      <div className="text-6xl font-extrabold text-primary mb-4">404</div>
-      <h1 className="text-xl font-bold text-linen mb-2">Page not found</h1>
-      <p className="text-sm text-muted mb-8">This page doesn&apos;t exist in the VisionaryX workspace.</p>
-      <button onClick={() => navigate("/")} className="btn-primary">
-        Back to home
-      </button>
-    </div>
+    <main className="min-h-screen flex flex-col items-center justify-center text-center px-6 gap-5">
+      <Link to="/" aria-label="VisionaryX home" className="rounded"><Wordmark className="text-[22px]" /></Link>
+      <p className="m-0 font-mono text-[13px] text-dim">404</p>
+      <h1 className="m-0 font-display text-[30px] font-semibold tracking-[-0.02em]">There’s no page here</h1>
+      <p className="m-0 text-[16px] text-muted max-w-[30em]">The link may be old or mistyped. Your files and conversations are still in the workspace.</p>
+      <div className="flex flex-wrap justify-center gap-3 mt-2">
+        <Link to="/workspace/pdf" className="btn-primary">Open workspace</Link>
+        <Link to="/" className="btn-outline">Home</Link>
+      </div>
+    </main>
   );
 }

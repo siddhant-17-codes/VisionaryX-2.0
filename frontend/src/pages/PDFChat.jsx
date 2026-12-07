@@ -19,6 +19,10 @@ export default function PDFChat() {
   const listRef = useRef(null);
   const fileInput = useRef(null);
 
+  // "Try it with sample files" on the landing page opens the samples straight away.
+  const wantsSamples = Boolean(location.state?.samples);
+  useEffect(() => { if (wantsSamples) doc.addSamples(); }, [wantsSamples]);  // eslint-disable-line react-hooks/exhaustive-deps
+
   // Follow the answer as it streams, without scrolling the whole page.
   useEffect(() => {
     const list = listRef.current;
@@ -40,11 +44,14 @@ export default function PDFChat() {
   const shown = active && messages[active.index];
   const fileFor = useMemo(() => (name) => doc.fileObjects.find((f) => f.name === name), [doc.fileObjects]);
 
-  const fileTags = files.map((f) => <span key={f} className="file-tag max-w-[260px] truncate" title={f}>{f}</span>);
+  const fileTags = <>
+    {files.map((f) => <span key={f} className="file-tag max-w-[260px] truncate hidden sm:inline-flex" title={f}>{f}</span>)}
+    {files.length > 0 && <span className="sm:hidden text-[14px] text-muted">{files.length} file{files.length > 1 ? "s" : ""}</span>}
+  </>;
 
   return (
     <div className="flex flex-col h-full">
-      <header className="px-4 sm:px-7 py-3.5 border-b border-rule flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 flex-shrink-0">
+      <header className="px-4 sm:px-7 py-3 sm:py-3.5 border-b border-rule flex flex-wrap items-center justify-between gap-x-5 gap-y-2.5 flex-shrink-0">
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <h1 className="m-0 font-display text-[18px] font-semibold">Documents</h1>
           {fileTags}
