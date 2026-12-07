@@ -59,7 +59,7 @@ export default function PDFChat() {
         {indexed && (
           <div className="flex gap-2">
             <input ref={fileInput} type="file" accept=".pdf,.docx" multiple className="hidden"
-                   onChange={(e) => { const l = Array.from(e.target.files); e.target.value = ""; if (l.length) doc.addFiles(l); }} />
+                   onChange={(e) => { const l = Array.from(e.target.files); e.target.value = ""; if (l.length) doc.addFiles(l, { fresh: true }); }} />
             <button type="button" className="btn-outline py-1.5 text-[14px]" onClick={() => fileInput.current.click()} disabled={doc.uploading}>New files</button>
           </div>
         )}

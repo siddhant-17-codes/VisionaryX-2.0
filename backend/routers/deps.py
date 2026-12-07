@@ -72,12 +72,12 @@ def lookup_session(chat_session_id: str | None, owner: str) -> ChatSession | _Un
         return UNREACHABLE
 
 
-def save_turn(session, question: str, answer: str, model: str | None) -> bool:
+def save_turn(session, question: str, answer: str, model: str | None, extra: dict | None = None) -> bool:
     """Best-effort: a failed save never costs the visitor the answer already paid for."""
     if session is None or session is UNREACHABLE:
         return False
     try:
-        append_turn(session, question, answer, model)
+        append_turn(session, question, answer, model, extra)
         return True
     except Exception as e:
         logger.error(f"Could not save turn to session {session.id}: {e}")

@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError } from "../api/client";
 import * as pdfApi from "../api/pdf";
+import * as sessionsApi from "../api/sessions";
 import PDFChat from "./PDFChat";
 
 vi.mock("../api/pdf", () => ({ uploadPDFs: vi.fn(), openSamples: vi.fn(), streamPDF: vi.fn() }));
@@ -53,6 +54,34 @@ describe("Documents", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Show source 2" }));
     expect(within(source).getByText("Section: Budget")).toBeInTheDocument();
+  });
+
+  it("reopens a saved conversation with its sources still clickable", async () => {
+    localStorage.setItem("vx_active_pdf_session", "c9");
+    sessionsApi.getSession.mockResolvedValueOnce({
+      id: "c9", session_id: "i9", documents: ["plan.docx"],
+      messages: [
+        { role: "user", content: "When will it open?" },
+        { role: "assistant", content: ANSWER, model: "gemini-2.5-flash", kind: "answer", citations, retrieval },
+      ],
+    });
+    page();
+    expect(await screen.findByText("Source 1 of 2")).toBeInTheDocument();  // opened beside the answer
+    await userEvent.click(screen.getByRole("button", { name: "Show source 2" }));
+    const source = screen.getByRole("complementary", { name: "Source" });
+    expect(within(source).getByText("Section: Budget")).toBeInTheDocument();
+  });
+
+  it("starts a new conversation for new files", async () => {
+    pdfApi.openSamples.mockResolvedValue(SAMPLES);
+    pdfApi.uploadPDFs.mockResolvedValue({ ...SAMPLES, files: ["new.pdf"] });
+    sessionsApi.createSession.mockResolvedValueOnce({ id: "c1" }).mockResolvedValueOnce({ id: "c2" });
+    const { container } = page();
+    await userEvent.click(screen.getByRole("button", { name: "Try it with sample files" }));
+    await screen.findByRole("button", { name: "New files" });
+    await userEvent.upload(container.querySelector("header input[type=file]"), new File(["x"], "new.pdf", { type: "application/pdf" }));
+    await screen.findByText("new.pdf");
+    expect(pdfApi.uploadPDFs).toHaveBeenCalledWith(expect.any(Array), "c2");
   });
 
   it("lists files that could not be read", async () => {

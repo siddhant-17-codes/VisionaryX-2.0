@@ -37,7 +37,8 @@ export function usePDF(restoreSessionId = null) {
     getSession(existing).then((s) => {
       chatRef.current = s.id;
       indexRef.current = s.session_id;
-      setMessages(s.messages || []);
+      // Saved answers carry their sources and trace; resumes_at is the API's spelling.
+      setMessages((s.messages || []).map(({ resumes_at: resumesAt, ...m }) => (resumesAt ? { ...m, resumesAt } : m)));
       setFiles(s.documents || []);
       if (s.session_id) { setIndexed(true); localStorage.setItem(STORAGE_KEY, s.id); }
     }).catch((e) => {
@@ -71,10 +72,12 @@ export function usePDF(restoreSessionId = null) {
     window.dispatchEvent(new Event("vx:sessions-changed"));  // the files name the conversation
   };
 
-  const addFiles = async (list, { keepMessages = false } = {}) => {
+  // fresh: new files start a new conversation; the old one stays in Recent with its own files.
+  const addFiles = async (list, { keepMessages = false, fresh = false } = {}) => {
     setUploading(true); setError(null); setPendingFiles(list.map((f) => f.name));
     try {
       await wakeServer();
+      if (fresh) chatRef.current = null;
       const chatId = await ensureChat();
       apply(await uploadPDFs(list, chatId), list, keepMessages);
     } catch (e) { setError(e); }

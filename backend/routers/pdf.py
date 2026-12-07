@@ -123,12 +123,18 @@ def open_sample_files(request: SampleRequest, owner: str = Depends(owner_id)):
                           files=SAMPLE_FILES, saved=persisted and linked)
 
 
+def _kept(result: PDFQueryResponse) -> dict:
+    """What a restored conversation needs to show an answer as it was: its sources
+    (with their text, so they open even after the index has expired) and the trace."""
+    return result.model_dump(mode="json", include={"citations", "retrieval", "kind", "resumes_at"})
+
+
 @router.post("/query", response_model=PDFQueryResponse, dependencies=[Depends(gemini_limit)])
 def query_pdf(request: PersistentPDFQueryRequest, owner: str = Depends(owner_id)):
     chat_session = lookup_session(request.chat_session_id, owner)
     result = query_documents(request.session_id, owner, request.question, request.history)
     result.saved = save_turn(chat_session, request.question, result.answer,
-                             result.model if result.kind == "answer" else None)
+                             result.model if result.kind == "answer" else None, _kept(result))
     return result
 
 
@@ -159,6 +165,6 @@ def stream_pdf_query(request: PersistentPDFQueryRequest, owner: str = Depends(ow
                 yield event("error", {"error": e.message, "type": type(e).__name__})
                 return
         final.saved = save_turn(chat_session, request.question, final.answer,
-                                final.model if final.kind == "answer" else None)
+                                final.model if final.kind == "answer" else None, _kept(final))
         yield event("done", final)
     return sse(events())
