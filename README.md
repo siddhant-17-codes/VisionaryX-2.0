@@ -27,10 +27,12 @@ https://github.com/user-attachments/assets/4362bff1-e3a7-43d3-9988-8f6b64cbcabb
 
 **At a glance:** four AI features in one workspace · hybrid retrieval (FAISS meaning
 search + BM25 keyword search, merged with reciprocal rank fusion) · answers that cite
-numbered sources inline and show how they were found · streamed answers · keeps working
-when a free service is asleep or out of quota · runs entirely on free tiers (Vercel,
-Render, Supabase, Gemini, Cloudflare Workers AI) · 178 backend and 88 frontend tests, all
-passing (2026-12-07).
+numbered sources inline and show how they were found · a second, wider search before
+it ever says "not found", and it never claims a file lacks something it only failed to
+find · add or remove files mid-conversation without starting over · streamed answers ·
+keeps working when a free service is asleep or out of quota · runs entirely on free tiers
+(Vercel, Render, Supabase, Gemini, Cloudflare Workers AI) · 191 backend and 92 frontend
+tests, all passing (2026-12-07).
 
 **Contents:** [Problem](#the-problem) · [What it does](#what-it-does) ·
 [Architecture](#architecture) · [Stack](#tech-stack) ·
@@ -50,10 +52,14 @@ is in them. Once a model mixes what it was given with what it already "knows", y
 longer tell a fact from your file apart from a plausible guess, and checking means
 re-reading the documents yourself.
 
-VisionaryX answers **only** from the passages it retrieved, says so when the answer is not
-there, and shows those passages as numbered sources under the answer: which file, which
-page of a PDF or which heading of a Word document, and the text itself. You can check an
-answer in seconds instead of trusting it.
+VisionaryX answers **only** from the passages it retrieved and shows them as numbered
+sources under the answer: which file, which page of a PDF or which heading of a Word
+document, and the text itself. You can check an answer in seconds instead of trusting it.
+
+The opposite failure matters as much. A search that misses is not proof that the file
+lacks the answer, so VisionaryX never says "this isn't in your documents" on a first miss.
+It searches again, wider, and if that misses too it says it **couldn't find** it and shows
+the closest passages, so you can see for yourself.
 
 Originally built as a team project during my MCA, where I led the development; I later
 rebuilt it as VisionaryX 2.0 and, in October 2026, revived and hardened it on my own.
@@ -63,7 +69,7 @@ What the revival involved is under [Engineering decisions](#engineering-decision
 
 | Feature | What you do | What you get |
 |---|---|---|
-| **Documents (RAG)** | Upload up to five PDF or DOCX files at once, or open the sample files in one click, and ask a question | A streamed answer drawn only from your files, with inline [n] citations you can click to read the passage, and a "How this answer was found" panel showing every passage read, how it matched and which model wrote the answer |
+| **Documents (RAG)** | Upload up to five PDF or DOCX files, or open the sample files in one click, and ask a question. Add or remove files at any point in the conversation | A streamed answer drawn only from your files, with inline [n] citations you can click to read the passage, and a "How this answer was found" panel showing every passage read, how it matched and which model wrote the answer. When the first search misses, a second, wider one runs before anything is said; if that misses too, you get the closest passages instead of a false "not available" |
 | **Chat** | Talk to the model | A streamed multi-turn conversation that keeps its context, saved in your history |
 | **Images** | Upload an image (a chart, a photo, a screenshot) and ask about it | Gemini's answer about that image |
 | **Generate** | Describe a picture | A FLUX.1 [schnell] image you can download |
@@ -169,22 +175,26 @@ In this order, each file builds on the ones before it:
 flowchart TB
     subgraph Upload["Upload: once per set of files"]
         direction LR
-        F["PDF / DOCX"] --> X["Extract text<br/>PDF: per page<br/>DOCX: per heading,<br/>tables as rows"]
+        D["PDF / DOCX"] --> X["Extract text<br/>PDF: per page, layout reading<br/>when words come out split<br/>DOCX: per heading,<br/>tables as rows"]
         X --> C["Split into chunks<br/>1,000 chars,<br/>150 overlap"]
         C --> E["Embed each chunk<br/>gemini-embedding-001"]
         E --> I[("FAISS index as JSON<br/>in Supabase, owned<br/>by this browser")]
+        I -. "add files: only new<br/>passages embedded<br/>remove: vectors reused" .-> I
     end
 
     subgraph Ask["Each question"]
         direction LR
         Q["Question"] --> QE["FAISS: 8 nearest<br/>by meaning"]
         Q --> KW["BM25: 8 best<br/>by exact words"]
-        QE --> F["Merge ranks (RRF),<br/>keep top 5"]
-        KW --> F
-        F --> T["Keep: within 1.4x of the<br/>best distance, or a top-2<br/>keyword match"]
+        QE --> M["Merge ranks (RRF),<br/>keep top 5"]
+        KW --> M
+        M --> T["Keep: within 1.4x of the<br/>best distance, or a top-2<br/>keyword match"]
         T --> N["Number sources<br/>[1] [2] by file,<br/>page, section"]
         N --> A["Gemini answers from<br/>those sources only,<br/>citing [n]"]
         N --> P["No model left?<br/>Return the passages"]
+        A -- "nothing in these<br/>passages" --> W["Second look: 16 + 16<br/>candidates, all 12<br/>best sent, none filtered"]
+        W --> A2["Answer with [n]"]
+        W --> NF["Still nothing: 'couldn't<br/>find it', with the 3<br/>closest passages"]
     end
 
     Upload ~~~ Ask
@@ -205,18 +215,28 @@ sequenceDiagram
     R->>R: rate limit, owner = SHA-256(id), 404 if the chat is not yours
     R->>S: prepare_query
     S->>S: index from memory cache, else load this owner's index from Supabase
-    S->>G: embed the question (RETRIEVAL_QUERY); on quota or timeout, skip
+    S->>G: embed the question (RETRIEVAL_QUERY), skipped on quota or timeout
     S->>S: FAISS top 8 + BM25 top 8, merged by reciprocal rank fusion, top 5
     S->>S: keep, then number one source per (file, page, section)
     S-->>B: event: retrieval (every passage read, how it matched)
     S->>G: system instruction + history + numbered sources + question
     G-->>B: event: model, then delta events as the text is written
+    alt the model finds nothing in these passages
+        S->>S: hold that sentence back (it is never shown)
+        S-->>B: event: look, then event: retrieval (the wider set)
+        S->>G: second look with up to 12 passages, none filtered out
+        G-->>B: delta events, or nothing again
+    end
     S->>S: which [n] the answer actually cited
-    S-->>B: event: done (answer, citations, cited flags, saved)
+    S-->>B: event: done (answer and citations, or not_found with the 3 closest passages)
 ```
 
 1. **Extraction keeps the location.** A PDF is read page by page, with fallbacks for
-   awkward layouts; a Word file has no pages, so each chunk is labelled with the heading
+   awkward layouts. Some generators (e-tickets, invoices) produce text whose words come out
+   split ("Paymen t De tails") and whose amounts land far from their labels; when a page's
+   text shows many such fragments, it is read in layout mode instead, which keeps
+   "Total Fare … ₹ 502.70" on one line. Ordinary PDFs keep the normal reading, because
+   layout mode would merge the two columns of a paper; a Word file has no pages, so each chunk is labelled with the heading
    it falls under, and tables are read in order, one row per line. A scanned PDF with no
    text layer is refused with a clear message rather than indexed empty.
 2. **Chunks never cross a page or a section,** so each one has an exact location.
@@ -238,6 +258,22 @@ sequenceDiagram
 7. **No model left is not an error.** If every model in the chain is out of quota, search
    still worked, so the best passages are returned with their citations and the time
    written answers are expected back.
+8. **A miss gets a second, wider look.** When the model says the passages don't hold the
+   answer, the search runs again with twice the candidates (16 by meaning, 16 by words)
+   and sends the best 12 with no filtering, so a passage that ranked just below the cut
+   (a table row, an odd layout) is still read. It costs one extra call, only on a miss,
+   and only when the wider set has something new. While streaming, the "not found"
+   sentence is held back, so it is never shown and then taken away.
+9. **Never a false "not available".** If the second look also misses, the answer says the
+   search **couldn't find** it, not that the file lacks it, suggests why (a scan, an
+   image, a table) and what helps (the file's own words), and shows the three closest
+   passages. No error styling: the conversation carries on.
+10. **Conversations keep their files and their sources.** Files can be added to an open
+    conversation (up to five) or removed from it. Adding copies the index and embeds only
+    the new passages; removing rebuilds it from the vectors already stored, with no
+    embedding calls. The old index is never changed in place. Every saved answer keeps
+    its citations, with their text, and its trace, so a reopened conversation shows them
+    exactly as they were.
 
 **Key numbers**, all from the code:
 
@@ -250,7 +286,8 @@ sequenceDiagram
 | Fusion | reciprocal rank fusion, k = 60; top 5 passages go on |
 | Kept if | distance ≤ min(1.4 × best distance, 2.0), or a top-2 keyword match |
 | History sent with a question | last 40 messages; a short follow-up is searched together with the previous question |
-| Upload limits | 5 files, 10 MB each; unreadable files are skipped with a reason |
+| Second look (on a miss) | 16 candidates per search, best 12 sent, none filtered; at most one extra call |
+| Upload limits | 5 files per conversation, 10 MB each; add or remove files at any time; unreadable files are skipped with a reason |
 | Citation text | the full passage(s) for that file, page or section |
 | Index cache | 12 most recently used indexes kept in server memory |
 
@@ -448,6 +485,31 @@ that a change to chunk size or the threshold is judged by numbers. Each is expla
   a test had not shown was broken. CI (`.github/workflows/ci.yml`) runs ruff, pytest,
   ESLint, Vitest and a production build on every push.
 
+**9. Retrieval that admits a miss instead of inventing an absence**
+
+- *Problem:* in December 2026 a real train e-ticket was uploaded and asked for its total
+  fare, and the answer was "This information is not available in the uploaded
+  documents", with a trace underneath that read like evidence. The fare was on the
+  ticket. Two things had failed: the PDF's text came out with split words and with the
+  amounts in a different passage from their labels, so no passage said
+  "Total Fare ₹502.70"; and the app turned the search's miss into a claim about the file.
+  Separately, a wrong upload meant starting a new conversation, and reopened
+  conversations lost their clickable sources.
+- *What I did:* a split-word detector picks pypdf's layout reading only where the plain
+  reading is broken (`_safe_extract_text` in `backend/core/chunker.py`). A miss now
+  triggers a second, wider retrieval with no filtering (`widen` in
+  `backend/services/rag_service.py`), and the streaming route holds back a possible
+  "not found" sentence until it is sure (`could_be_miss`). A final miss returns
+  `kind: "not_found"`: an honest sentence and the three closest passages, rendered
+  without an error style or a trace. Files can be added (`add_to` on
+  `POST /api/pdf/upload`: the index is copied and only new passages are embedded) and
+  removed (`POST /api/pdf/remove`: rebuilt from stored vectors, no embedding calls).
+  Saved answers keep their citations and trace.
+- *Why:* in a tool built on "check the source", saying a document lacks something it
+  actually contains is the worst error it can make, worse than saying nothing. The extra
+  model call is only spent on misses, where it buys the most. Every case is a test,
+  including "the miss sentence is never streamed" and "removing a file embeds nothing".
+
 ## Run it locally
 
 These steps were run from a fresh clone on 2026-10-31, on Windows 11 with Python 3.12.13
@@ -547,7 +609,9 @@ with the backend on Render. Everything runs on free tiers, which sets its limits
 - **What is stored.** Conversations and the text extracted from your files (inside the
   search index) are kept in Supabase until you delete the chat; the original files are not
   kept. There is no automatic expiry yet. Image Query and Text to Image save nothing.
-- **Scanned PDFs** without a text layer are not supported (there is no OCR).
+- **Scanned PDFs** without a text layer are not supported (there is no OCR); if a
+  question's answer sits in a scan or an image, the answer says it couldn't find it and
+  names that as a likely reason.
 - **Rate limits are in memory,** which is right for one Render instance; they reset when it
   restarts.
 - **The keep-alive needs repository activity.** It runs daily and opens a GitHub issue if
