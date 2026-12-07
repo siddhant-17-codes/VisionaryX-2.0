@@ -98,8 +98,15 @@ describe("Documents", () => {
     expect(pdfApi.removePDF).toHaveBeenCalledWith("i1", "plan.docx", "c1");
     expect(await screen.findByText("1 of 5 files")).toBeInTheDocument();
     expect(screen.queryByText("plan.docx")).not.toBeInTheDocument();
-    // The last file can't be removed: that's a new conversation.
-    expect(screen.queryByRole("button", { name: "Remove report.pdf" })).not.toBeInTheDocument();
+
+    // The last file too: the answers stay and the upload box comes back in this conversation.
+    pdfApi.uploadPDFs.mockResolvedValue({ ...SAMPLES, session_id: "i4", files: ["right.pdf"] });
+    await userEvent.click(screen.getByRole("button", { name: "Remove report.pdf" }));
+    expect(pdfApi.removePDF).toHaveBeenCalledTimes(1);  // nothing to ask the server
+    const input = (await screen.findByRole("button", { name: "Add PDF or Word files" })).querySelector("input");
+    await userEvent.upload(input, new File(["x"], "right.pdf", { type: "application/pdf" }));
+    expect(await screen.findByText("right.pdf")).toBeInTheDocument();
+    expect(pdfApi.uploadPDFs).toHaveBeenLastCalledWith(expect.any(Array), "c1", null);  // same conversation, new files
   });
 
   it("stops adding at five files", async () => {

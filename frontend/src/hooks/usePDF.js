@@ -90,6 +90,13 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
    *  are kept without being read again. */
   const removeFile = async (name) => {
     if (!indexRef.current) return;
+    if (files.length === 1) {
+      // The last file: the conversation stays, its answers too, and the upload box comes
+      // back so the next files become this conversation's files.
+      indexRef.current = null;
+      setFiles([]); setFileObjects([]); setSuggested([]); setIndexed(false);
+      return;
+    }
     setUploading(true);
     try {
       const data = await removePDF(indexRef.current, name, chatRef.current);
