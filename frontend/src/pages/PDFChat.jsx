@@ -63,9 +63,12 @@ export default function PDFChat() {
   const fileFor = useMemo(() => (name) => doc.fileObjects.find((f) => f.name === name), [doc.fileObjects]);
 
   const [filesOpen, setFilesOpen] = useState(false);  // phones: the file list opens from "3 files"
-  const removable = files.length > 1 && !doc.uploading && !loading;
+  const removable = files.length > 0 && !doc.uploading && !loading;
   const remove = (name) => {
-    if (window.confirm(`Remove “${name}” from this conversation? Answers so far stay; new questions won’t use it.`)) {
+    const question = files.length === 1
+      ? `Remove “${name}”? Answers so far stay, and you can add other files to this conversation.`
+      : `Remove “${name}” from this conversation? Answers so far stay; new questions won’t use it.`;
+    if (window.confirm(question)) {
       doc.removeFile(name);
     }
   };
