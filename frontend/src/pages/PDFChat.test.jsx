@@ -9,7 +9,7 @@ import * as pdfApi from "../api/pdf";
 import * as sessionsApi from "../api/sessions";
 import PDFChat from "./PDFChat";
 
-vi.mock("../api/pdf", () => ({ uploadPDFs: vi.fn(), openSamples: vi.fn(), streamPDF: vi.fn() }));
+vi.mock("../api/pdf", () => ({ uploadPDFs: vi.fn(), openSamples: vi.fn(), streamPDF: vi.fn(), removePDF: vi.fn() }));
 vi.mock("../api/sessions", () => ({
   createSession: vi.fn().mockResolvedValue({ id: "c1" }), getSession: vi.fn().mockRejectedValue(new Error("none")),
 }));
@@ -85,6 +85,21 @@ describe("Documents", () => {
     expect(pdfApi.uploadPDFs).toHaveBeenCalledWith(expect.any(Array), "c1", "i1");  // same conversation, added to its index
     expect(screen.getByText("Answered by m")).toBeInTheDocument();  // the answer so far stays
     expect(screen.getByText("plan.docx")).toBeInTheDocument();
+  });
+
+  it("removes a wrong file and keeps the conversation", async () => {
+    pdfApi.openSamples.mockResolvedValue(SAMPLES);
+    pdfApi.removePDF.mockResolvedValue({ ...SAMPLES, session_id: "i3", files: ["report.pdf"], questions: [] });
+    window.confirm = vi.fn(() => true);
+    page();
+    await userEvent.click(screen.getByRole("button", { name: "Try it with sample files" }));
+    expect(await screen.findByText("2 of 5 files")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Remove plan.docx" }));
+    expect(pdfApi.removePDF).toHaveBeenCalledWith("i1", "plan.docx", "c1");
+    expect(await screen.findByText("1 of 5 files")).toBeInTheDocument();
+    expect(screen.queryByText("plan.docx")).not.toBeInTheDocument();
+    // The last file can't be removed: that's a new conversation.
+    expect(screen.queryByRole("button", { name: "Remove report.pdf" })).not.toBeInTheDocument();
   });
 
   it("stops adding at five files", async () => {

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ApiError } from "../api/client";
 import { holdQuestion, serverStatus, wakeServer } from "../api/health";
-import { openSamples, streamPDF, uploadPDFs } from "../api/pdf";
+import { openSamples, removePDF, streamPDF, uploadPDFs } from "../api/pdf";
 import { createSession, getSession } from "../api/sessions";
 import { parseApiError } from "../utils/errorHandler";
 import { isNotFound, notifyError } from "../utils/notify";
@@ -86,6 +86,23 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
     finally { setUploading(false); setPendingFiles([]); }
   };
 
+  /** A wrong upload: take that file out. The answers so far stay; the rest of the files
+   *  are kept without being read again. */
+  const removeFile = async (name) => {
+    if (!indexRef.current) return;
+    setUploading(true);
+    try {
+      const data = await removePDF(indexRef.current, name, chatRef.current);
+      indexRef.current = data.session_id;
+      setFiles(data.files);
+      setFileObjects((had) => had.filter((f) => f.name !== name));
+      if (data.saved === false) setNotSaving(true);
+      window.dispatchEvent(new Event("vx:sessions-changed"));
+    } catch (e) {
+      notifyError(e, `Couldn’t remove ${name}. Try again.`, "remove-file");
+    } finally { setUploading(false); }
+  };
+
   const addSamples = async () => {
     setUploading(true); setError(null);
     try {
@@ -168,7 +185,7 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
 
   return {
     messages, suggested, files, fileObjects, pendingFiles, uploading, indexed, report, loading, phase,
-    error, notSaving, retryIn, addFiles, addSamples, ask, retry, cancel, reset, askForFilesAgain,
+    error, notSaving, retryIn, addFiles, removeFile, addSamples, ask, retry, cancel, reset, askForFilesAgain,
     dismissReport: () => setReport(null), dismissNotSaving: () => setNotSaving(false),
   };
 }

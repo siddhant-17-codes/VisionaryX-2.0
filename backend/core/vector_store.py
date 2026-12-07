@@ -48,6 +48,12 @@ def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, li
         combined = _deserialize_store(_serialize_store(base.store))  # a copy; only new passages are embedded
         combined.merge_from(store)
         store = combined
+    indexed = _save_and_cache(session_id, owner_id, store)
+    logger.info(f"Built FAISS index: {session_id} | {len(indexed.docs)} docs | saved={indexed.persisted}")
+    return indexed
+
+
+def _save_and_cache(session_id: str, owner_id: str, store: FAISS) -> IndexedDocuments:
     indexed = _indexed(store)
     try:
         save_faiss_index(session_id, owner_id, _serialize_store(store))
@@ -55,7 +61,26 @@ def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, li
         logger.error(f"Could not save FAISS index {session_id} (kept in memory only): {e}")
         indexed.persisted = False
     cache.put((session_id, owner_id), indexed)
-    logger.info(f"Built FAISS index: {session_id} | {len(indexed.docs)} docs | saved={indexed.persisted}")
+    return indexed
+
+
+def without_file(session_id: str, owner_id: str, base: IndexedDocuments, filename: str) -> IndexedDocuments:
+    """A copy of `base` without one file's passages, saved under a new id. The other
+    files' vectors are reused, so removing a file costs no embedding calls."""
+    import faiss
+    import numpy as np
+    from langchain_community.docstore.in_memory import InMemoryDocstore
+
+    keep = [i for i, d in enumerate(base.docs) if d.metadata.get("source") != filename]
+    vectors = np.vstack([base.store.index.reconstruct(i) for i in keep]).astype("float32")
+    index = faiss.IndexFlatL2(vectors.shape[1])
+    index.add(vectors)
+    ids = [str(n) for n in range(len(keep))]
+    store = FAISS(embedding_function=_get_embeddings(), index=index,
+                  docstore=InMemoryDocstore({ids[n]: base.docs[i] for n, i in enumerate(keep)}),
+                  index_to_docstore_id=dict(enumerate(ids)))
+    indexed = _save_and_cache(session_id, owner_id, store)
+    logger.info(f"Removed {filename} -> {session_id} | {len(keep)} docs left | saved={indexed.persisted}")
     return indexed
 
 
