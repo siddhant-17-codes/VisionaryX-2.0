@@ -13,6 +13,7 @@ from core.storage import ping_database
 from routers import chat_router, generate_router, image_router, pdf_router
 from routers.deps import MAX_REQUEST_BYTES
 from routers.sessions import router as sessions_router
+from routers.status import router as status_router
 
 settings = get_settings()
 logger = setup_logger("visionaryx.main")
@@ -108,6 +109,7 @@ app.include_router(pdf_router)
 app.include_router(image_router)
 app.include_router(generate_router)
 app.include_router(sessions_router)
+app.include_router(status_router)
 
 
 @app.get("/health", tags=["system"])

@@ -1,28 +1,70 @@
 name: Keep Supabase alive
 
-# Supabase free-tier projects pause after ~7 days without activity.
-# Hitting /health/db makes the backend run a real query against Supabase.
+# Supabase pauses free projects that look inactive. Pinging only every 3 days through
+# the backend was not enough: the project paused in November 2026 and nobody noticed,
+# because a failed scheduled run sends no message anyone reads. So this now runs daily,
+# also queries Supabase directly when its secrets are set, and opens a GitHub issue
+# (which emails the repo owner) when it fails. The issue closes itself on recovery.
 on:
   schedule:
-    - cron: "0 6 */3 * *" # every 3 days at 06:00 UTC
+    - cron: "17 3 * * *" # daily, 03:17 UTC
   workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
 
 jobs:
   ping:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - name: GET /health/db (with retries for Render cold start)
+      - name: GET /health/db through the backend (retries cover a Render cold start)
         env:
           URL: https://visionaryx-backend.onrender.com/health/db
         run: |
           for attempt in 1 2 3 4; do
             status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 180 "$URL" || echo "000")
             echo "Attempt $attempt: HTTP $status"
-            if [ "$status" = "200" ]; then
-              exit 0
-            fi
+            if [ "$status" = "200" ]; then exit 0; fi
             sleep 45
           done
           echo "::error::$URL did not return 200 after 4 attempts"
           exit 1
+
+      - name: Query Supabase directly (skipped until the two secrets are added)
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+        run: |
+          if [ -z "$SUPABASE_URL" ] || [ -z "$SUPABASE_KEY" ]; then
+            echo "SUPABASE_URL / SUPABASE_SERVICE_KEY secrets not set; skipping."; exit 0
+          fi
+          auth=()
+          case "$SUPABASE_KEY" in sb_*) ;; *) auth=(-H "Authorization: Bearer $SUPABASE_KEY") ;; esac
+          status=$(curl -s -o /dev/null -w "%{http_code}" --max-time 60 \
+            -H "apikey: $SUPABASE_KEY" "${auth[@]}" "$SUPABASE_URL/rest/v1/sessions?select=id&limit=1")
+          echo "Supabase REST: HTTP $status"
+          [ "$status" = "200" ] || { echo "::error::Supabase answered $status"; exit 1; }
+
+      - name: Open or update an issue when the ping fails
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          title="Keep-alive failing: database may be paused"
+          number=$(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[0].number')
+          body="The daily keep-alive failed: $RUN_URL. If the Supabase dashboard says the project is paused, click Resume project, then re-run this workflow."
+          if [ -n "$number" ]; then gh issue comment "$number" -R "$GITHUB_REPOSITORY" --body "$body"
+          else gh issue create -R "$GITHUB_REPOSITORY" --title "$title" --body "$body"; fi
+
+      - name: Close the issue once it works again
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          title="Keep-alive failing: database may be paused"
+          for n in $(gh issue list -R "$GITHUB_REPOSITORY" --state open --search "\"$title\" in:title" --json number -q '.[].number'); do
+            gh issue close "$n" -R "$GITHUB_REPOSITORY" --comment "Keep-alive passed again."
+          done

@@ -198,7 +198,11 @@ def use_chain(monkeypatch, gemini):
 
 @pytest.fixture(autouse=True)
 def empty_index_cache():
+    import services.gemini_service
     from core.index_cache import cache
+    from routers.status import reset_status_cache
+    services.gemini_service._set_ai_limited(False)
+    reset_status_cache()
     cache.clear()
     yield
     cache.clear()

@@ -1,4 +1,6 @@
+import threading
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from google.genai import errors as genai_errors
@@ -81,9 +83,33 @@ class Generated:
     model: str  # the model in the chain that actually answered, shown in the UI
 
 
+# When every model last ran out of quota, for /api/status. A success clears it.
+AI_LIMIT_SHOWN_FOR = timedelta(minutes=15)
+_ai_limited_at: datetime | None = None
+_ai_lock = threading.Lock()
+
+
+def ai_limited_since() -> datetime | None:
+    with _ai_lock:
+        if _ai_limited_at and datetime.now(UTC) - _ai_limited_at < AI_LIMIT_SHOWN_FOR:
+            return _ai_limited_at
+    return None
+
+
+def _set_ai_limited(limited: bool) -> None:
+    global _ai_limited_at
+    with _ai_lock:
+        _ai_limited_at = datetime.now(UTC) if limited else None
+
+
+def _is_quota(exc: Exception) -> bool:
+    return isinstance(exc, genai_errors.APIError) and exc.code == 429
+
+
 def _generate(contents, system: str | None = None, chain=None) -> Generated:
     config = types.GenerateContentConfig(system_instruction=system) if system else None
     last_error: Exception | None = None
+    failures: list[Exception] = []
     for name, model in chain or _chain:
         try:
             response = model.generate_content(contents, config=config)
@@ -92,11 +118,16 @@ def _generate(contents, system: str | None = None, chain=None) -> Generated:
                 raise
             logger.warning(f"Gemini model {name} failed ({type(e).__name__}): {e}")
             last_error = e
+            failures.append(e)
             continue
         if not response.text:
             # Blocked by safety filters or no candidates: retrying another model won't help.
             raise LLMError(f"{name} returned no text")
+        if chain is None:
+            _set_ai_limited(False)
         return Generated(response.text, name)
+    if chain is None and failures and all(_is_quota(e) for e in failures):
+        _set_ai_limited(True)
     raise last_error or LLMUnavailableError()
 
 

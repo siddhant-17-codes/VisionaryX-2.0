@@ -18,6 +18,7 @@ from routers.deps import (
     save_turn,
 )
 from services.rag_service import process_files, query_documents
+from services.sample_service import SAMPLE_FILES, SAMPLE_QUESTIONS, open_samples
 
 router = APIRouter(prefix="/api/pdf", tags=["pdf"])
 logger = setup_logger("visionaryx.pdf_router")
@@ -38,6 +39,10 @@ class UploadResponse(BaseModel):
     files: list[str] = []                 # the files that were indexed
     skipped: list[SkippedFileOut] = []    # files that could not be read, with the reason
     saved: bool = True                    # False: kept in server memory only (storage unreachable)
+
+
+class SampleRequest(BaseModel):
+    chat_session_id: SessionRef | None = None
 
 
 class PersistentPDFQueryRequest(BaseModel):
@@ -97,6 +102,23 @@ def upload_files(
         skipped=unsupported + [SkippedFileOut(filename=s.filename, reason=s.reason) for s in result.skipped],
         saved=result.persisted and linked,
     )
+
+
+@router.post("/sample", response_model=UploadResponse, dependencies=[Depends(upload_limit)])
+def open_sample_files(request: SampleRequest, owner: str = Depends(owner_id)):
+    """The two fictional Lumen Ridge files, ready to ask about. Indexed once for everyone,
+    so this costs no embedding quota; the questions are fixed, so it costs no chat quota."""
+    chat_session = lookup_session(request.chat_session_id, owner)
+    session_id, persisted = open_samples(owner)
+    linked = chat_session is None
+    if chat_session not in (None, UNREACHABLE):
+        try:
+            update_session_pdf(chat_session, session_id, SAMPLE_FILES)
+            linked = True
+        except Exception as e:
+            logger.error(f"Could not link sample session {session_id}: {e}")
+    return UploadResponse(session_id=session_id, questions=SAMPLE_QUESTIONS, files_processed=len(SAMPLE_FILES),
+                          files=SAMPLE_FILES, saved=persisted and linked)
 
 
 @router.post("/query", response_model=PDFQueryResponse, dependencies=[Depends(gemini_limit)])
