@@ -6,20 +6,19 @@ import Navbar from "../components/layout/Navbar";
 
 // The example in the hero is the sample files' real answer. The bar lengths are
 // illustrative; in the workspace they come from the search itself.
-const TRACE = [
-  { n: 1, label: "plan.docx · Schedule", width: 94, cited: true },
-  { n: 2, label: "plan.docx · Budget", width: 89, cited: true },
-  { n: null, label: "plan.docx · Purpose", width: 78, kept: true },
-  { n: null, label: "report.pdf · p. 4", width: 70, kept: true },
-  { n: null, label: "report.pdf · p. 2", width: 36 },
-];
-
+// "How an answer is made", told with what each step did for the sample question.
+// Real numbers from the sample files: 4 PDF pages + 5 Word sections = 9 passages.
 const STEPS = [
-  ["split", "Text is cut into 1,000-character passages that overlap by 150, keeping page numbers and headings."],
-  ["index", "Each passage gets a Gemini embedding in a FAISS index, plus a keyword index of the same passages."],
-  ["find", "Matches by meaning and by exact words are merged, so names and numbers are not missed."],
-  ["answer", "Gemini answers from those passages only and numbers each claim to the passage it used."],
-  ["fall back", "If every model is out of quota, you still get the best-matching passages, cited."],
+  ["Split", "Text is cut into 1,000-character passages that overlap by 150, keeping page numbers and headings.",
+   "9 passages from 2 files"],
+  ["Index", "Each passage gets a Gemini embedding in a FAISS index, plus a keyword index of the same passages.",
+   "searchable by meaning and by exact words"],
+  ["Find", "Matches by meaning and by exact words are merged, so names and numbers are not missed.",
+   "up to 5 of the 9 kept for the question"],
+  ["Answer", "Gemini answers from those passages only and numbers each claim to the passage it used.",
+   "each sentence ends with its source, like [2]"],
+  ["Fall back", "If every model is out of quota, you still get the best-matching passages, cited.",
+   "never an empty error"],
 ];
 
 const SAFEGUARDS = [
@@ -43,50 +42,22 @@ export default function Landing() {
       <Navbar onHowClick={() => howRef.current?.scrollIntoView({ behavior: "smooth" })} />
 
       <main>
-        <section className="max-w-[1200px] mx-auto px-5 sm:px-8 pt-16 sm:pt-20 pb-16 sm:pb-20 flex flex-wrap gap-12 items-center">
-          <div className="flex-[1_1_400px] min-w-0">
-            <h1 className="m-0 font-display text-[42px] sm:text-[58px] leading-[1.02] font-semibold tracking-[-0.035em]">
+        <section className="max-w-[1200px] mx-auto px-5 sm:px-8 pt-10 sm:pt-14 xl:pt-16 pb-16 sm:pb-20 flex flex-wrap gap-x-12 gap-y-12 items-center">
+          <div className="flex-[1_1_500px] min-w-0">
+            <h1 className="m-0 font-display text-[40px] sm:text-[52px] xl:text-[56px] leading-[1.03] font-semibold tracking-[-0.035em]">
               Answers with<br />their working shown.
             </h1>
-            <p className="m-0 mt-6 text-[18px] leading-relaxed text-muted max-w-[28em]">
-              Ask questions about your PDF and Word files. Every answer is numbered back to its source, and you can see
-              which passages were read, which were used, and which model wrote it.
+            <p className="m-0 mt-5 text-[17px] sm:text-[18px] leading-relaxed text-muted max-w-[29em]">
+              Ask questions about your PDF and Word files. Every sentence of the answer points to the page or
+              section it came from, so you can read the source instead of trusting the summary.
             </p>
-            <div className="mt-8 flex flex-wrap gap-3">
+            <div className="mt-7 flex flex-wrap gap-3">
               <Link to="/workspace/pdf" className="btn-primary text-[16px] px-5 py-3">Open workspace</Link>
               <Link to="/workspace/pdf" state={{ samples: true }} className="btn-outline text-[16px] px-5 py-3">Try it with sample files</Link>
             </div>
-            <p className="m-0 mt-4 text-[14px] text-dim">Samples: a short annual report and project plan for an apple co-op.</p>
+            <p className="m-0 mt-4 text-[14px] text-dim">Samples: an apple co-op’s annual report and project plan. No sign-up.</p>
           </div>
-
-          <figure className="flex-[1_1_540px] min-w-0 m-0 card p-5 sm:p-6" aria-label="Example answer from the sample files">
-            <p className="m-0 font-mono text-[12px] text-dim">question</p>
-            <p className="m-0 mt-1.5 text-[16px]">When will the new cold-storage building open, and what will it cost?</p>
-            <p className="m-0 mt-4 text-[16px] leading-[1.7]">
-              The building is due to open on <strong className="font-semibold">1 September 2026</strong>.<Cite n={1} /> Its
-              approved budget is <strong className="font-semibold">600,000 credits</strong>.<Cite n={2} />
-            </p>
-            <div className="mt-5 pt-4 border-t border-rule flex justify-between font-mono text-[12px] text-dim">
-              <span>5 passages read · 2 cited</span><span>closer match →</span>
-            </div>
-            <ul className="list-none m-0 mt-2.5 p-0 flex flex-col gap-2 font-mono text-[12px]">
-              {TRACE.map((t, i) => (
-                <li key={t.label} className={`flex items-center gap-2.5 ${t.cited ? "text-ink" : "text-dim"}`}>
-                  <span className={`w-3.5 ${t.cited ? "text-brand" : ""}`}>{t.n ?? "·"}</span>
-                  <span className="w-[150px] sm:w-[180px] truncate">{t.label}</span>
-                  <span className="flex-1 h-2 rounded-full bg-rule overflow-hidden" aria-hidden="true">
-                    <span className={`block h-full rounded-full origin-left animate-bar-grow ${t.cited ? "bg-matched" : t.kept ? "bg-matched-soft" : "bg-unused"}`}
-                          style={{ width: `${t.width}%`, animationDelay: `${200 + i * 70}ms` }} />
-                  </span>
-                </li>
-              ))}
-            </ul>
-            <div className="mt-4 flex flex-wrap gap-2 font-mono text-[12px]">
-              <span className="px-2 py-1 rounded-[5px] bg-ok/15 text-[#8FD9AE]">gemini-2.5-flash · answered</span>
-              <span className="px-2 py-1 rounded-[5px] border border-line text-dim">3.5-flash-lite · standby</span>
-              <span className="px-2 py-1 rounded-[5px] border border-line text-dim">3.1-flash-lite · standby</span>
-            </div>
-          </figure>
+          <SourceFigure />
         </section>
 
         <section className="border-t border-rule" aria-labelledby="tools">
@@ -102,7 +73,7 @@ export default function Landing() {
                   <div className="flex-[1_1_220px] bg-ground border border-rule rounded-lg p-3.5 flex flex-col gap-2 font-mono text-[12px]">
                     <span className="text-dim">files</span>
                     <span className="flex justify-between gap-2"><span className="truncate">annual_report_2025.pdf</span><span className="text-[#8FD9AE]">ready</span></span>
-                    <span className="flex justify-between gap-2"><span className="truncate">cold_storage_plan.docx</span><span className="text-[#8FD9AE]">ready</span></span>
+                    <span className="flex justify-between gap-2"><span className="truncate">lumen_ridge_cold_storage_plan.docx</span><span className="text-[#8FD9AE]">ready</span></span>
                   </div>
                   <div className="flex-[1_1_220px] bg-ground border border-rule rounded-lg p-3.5">
                     <span className="font-mono text-[12px] text-dim"><span className="text-brand">2</span> · plan.docx · Budget</span>
@@ -135,14 +106,23 @@ export default function Landing() {
         </section>
 
         <section ref={howRef} id="how" className="border-t border-rule bg-side scroll-mt-16" aria-labelledby="how-title">
-          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20">
-            <h2 id="how-title" className="m-0 font-display text-[30px] sm:text-[32px] font-semibold tracking-[-0.02em]">How an answer is made</h2>
-            <p className="m-0 mt-3 mb-9 text-[16px] text-muted max-w-[42em]">The same five steps run for every question about your files. Open “How this answer was found” under any answer to see them for that question.</p>
-            <ol className="list-none m-0 p-0 flex flex-wrap gap-3">
-              {STEPS.map(([name, text], i) => (
-                <li key={name} className="flex-[1_1_190px] card p-4">
-                  <span className="font-mono text-[12px] text-brand">{i + 1} {name}</span>
-                  <p className="m-0 mt-2 text-[15px] leading-normal">{text}</p>
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20 flex flex-wrap gap-x-14 gap-y-8">
+            <div className="flex-[0_1_340px]">
+              <h2 id="how-title" className="m-0 font-display text-[30px] sm:text-[32px] font-semibold tracking-[-0.02em] leading-[1.12]">How an answer is made</h2>
+              <p className="m-0 mt-3.5 text-[16px] leading-relaxed text-muted">
+                The same five steps run for every question. On the right, what each one did for the sample question
+                about the cold-storage building. Open “How this answer was found” under any answer to see them for yours.
+              </p>
+            </div>
+            <ol className="flex-[1_1_560px] min-w-0 list-none m-0 p-0 border-t border-rule">
+              {STEPS.map(([name, text, example], i) => (
+                <li key={name} className="grid grid-cols-[2.25rem_1fr] sm:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,15rem)] gap-x-4 gap-y-1 py-4 border-b border-rule">
+                  <span className="font-display text-[20px] font-semibold text-brand leading-7">{i + 1}</span>
+                  <div>
+                    <h3 className="m-0 text-[16px] font-semibold leading-7">{name}</h3>
+                    <p className="m-0 mt-0.5 text-[15px] leading-normal text-muted">{text}</p>
+                  </div>
+                  <p className="col-start-2 sm:col-start-3 m-0 mt-1 sm:mt-0 sm:pt-1 text-[14px] leading-normal text-ink/80 italic font-serif">{example}</p>
                 </li>
               ))}
             </ol>
@@ -180,5 +160,42 @@ function ToolCard({ to, title, tech, text, wide = false, children }) {
       <span className="text-[15px] leading-normal text-muted max-w-[34em]">{text}</span>
       {children}
     </Link>
+  );
+}
+
+
+/** The hero picture: a page of a real sample file with the cited passage marked, and
+ *  the answer that cites it. It shows the product's point, an answer you can check
+ *  against its source. The text is the sample files' own. */
+function SourceFigure() {
+  return (
+    <figure className="flex-[1_1_480px] min-w-0 m-0 relative lg:h-[380px]" aria-label="An answer and the page it cites">
+      {/* the second file, peeking out behind */}
+      <div aria-hidden="true" className="hidden lg:block absolute right-0 top-0 w-[78%] h-[200px] rounded-xl border border-rule bg-[#13171D] rotate-[2deg] origin-top-right" />
+      <article className="relative lg:absolute lg:right-3 lg:top-4 lg:w-[84%] rounded-xl border border-line bg-panel shadow-[0_24px_60px_-28px_rgba(0,0,0,.8)]">
+        <header className="flex items-center justify-between gap-3 px-5 py-3 border-b border-rule text-[13px]">
+          <span className="flex items-center gap-2 min-w-0">
+            <span className="cite cursor-default hover:bg-transparent flex-shrink-0" aria-label="source 2">2</span>
+            <span className="text-ink truncate">lumen_ridge_cold_storage_plan.docx</span>
+          </span>
+          <span className="text-dim flex-shrink-0">Section: Budget</span>
+        </header>
+        <div className="px-5 pt-4 pb-4 lg:pb-16 font-serif text-[16px] sm:text-[17px] leading-[1.65] text-muted">
+          <p className="m-0 text-ink font-semibold font-sans text-[15px] mb-1.5">Budget</p>
+          <p className="m-0">
+            The approved budget is{" "}
+            <mark className="bg-brand/20 text-ink rounded-sm px-0.5 -mx-0.5 box-decoration-clone">600,000 credits</mark>:
+            {" "}410,000 for the building, 150,000 for the cooling system and 40,000 contingency.
+          </p>
+        </div>
+      </article>
+      <article className="relative mt-4 lg:mt-0 lg:absolute lg:left-0 lg:bottom-0 lg:w-[68%] rounded-xl border border-edge bg-raised p-5 shadow-[0_24px_60px_-24px_rgba(0,0,0,.9)]">
+        <p className="m-0 text-[13px] text-dim">When will the new cold-storage building open, and what will it cost?</p>
+        <p className="m-0 mt-2.5 text-[16px] leading-[1.65]">
+          It is due to open on <span className="whitespace-nowrap"><strong className="font-semibold">1 September 2026</strong><Cite n={1} />.</span> The approved
+          budget is <span className="whitespace-nowrap"><strong className="font-semibold">600,000 credits</strong><Cite n={2} />.</span>
+        </p>
+      </article>
+    </figure>
   );
 }
