@@ -1,9 +1,11 @@
 # `scripts/demo/`: recording the README demo
 
-Drives the real VisionaryX app in Chromium with Playwright: Documents with both files in
-[`examples/`](../../examples/) (the answer, its citations and "How this answer was found"),
-Chat, Images and Generate, in one take. Answers stream, so the recording shows them being written.
-Not product code, and kept out of the frontend's dependencies on purpose. The method is
+Drives the real VisionaryX app in Chromium with Playwright: the landing hero, Documents
+with the two sample files opened through "Try it with sample files" (the answer, a
+citation's source beside it and "How this answer was found"), Chat, Images (with the chart
+in [`examples/`](../../examples/)) and Generate, in one take. The editor keeps the first
+second of each wait for the server and cuts the rest, so the video goes from "Finding the
+passages…" straight to the finished answer. Not product code, and kept out of the frontend's dependencies on purpose. The method is
 the one used for the author's Reflect project.
 
 ## Run it
@@ -35,18 +37,21 @@ the README. `VX_BASE_URL` and `VX_API_URL` point the recorder at other deploymen
 
 ## What the recorder does (`record-demo.mjs`)
 
-- **1920×1080 with readable text.** The page is laid out at 1280×720 CSS pixels and drawn
-  at 1.5×. The scale is forced on the browser itself (`--force-device-scale-factor`):
-  Playwright's emulated `deviceScaleFactor` does not reach its video, which then comes out
-  1280×720 padded with grey.
+- **1440×900, a laptop screen.** The video and the screenshots are 1440×900 at 1×. The
+  scale is forced on the browser itself (`--force-device-scale-factor`, `VX_SCALE` to
+  change it): Playwright's emulated `deviceScaleFactor` does not reach its video, which
+  then comes out at the wrong size padded with grey.
+- **No cold start on camera.** Before recording, a separate page opens the workspace and
+  waits until the sidebar says "Server awake".
 - **Nothing goes on camera half-drawn.** Before each step it waits for network idle,
   `document.fonts.ready` and every finite CSS animation (`document.getAnimations()`).
 - **A visible cursor.** Headless Chromium draws none, so an injected dot moves along
-  eased paths and pulses on each click; it is hidden for screenshots. Uploads are real
-  clicks on the drop zones, answered through Playwright's file chooser. Text is typed
+  eased paths and pulses on each click; it is hidden for screenshots. The image upload is
+  a real click on the drop zone, answered through Playwright's file chooser. Text is typed
   with per-key jitter.
-- **Three deliberate holds** of 2.5 s: the cited PDF answer, the image answer and the
-  generated image. A short cursor drift just before each hold keeps the settled moment
+- **Five deliberate holds** of 2.5 s: the landing hero, the cited source opened by
+  clicking the answer's last citation, the answer with "How this answer was found" open,
+  the image answer and the generated image. A short cursor drift just before each hold keeps the settled moment
   before it from merging into the pause.
 - **A timeline written into the video itself.** Playwright's video does not keep real
   time (headless Chromium sends a frame only when the page repaints), so wall-clock
@@ -76,17 +81,20 @@ stays still for longer than a hold, and writes one-frame-per-second contact shee
 (`contact-NN.png`, 20 tiles each, tile *n* of sheet *k* = second 20(*k*−1)+*n*) for a
 person to look at before the assets are used. Every cut and hold is in `edit.json`.
 
-Outputs in `docs/assets/`: four 1920×1080 screenshots, `visionaryx-demo.gif` (the 14 s of
-Documents that end on the cited answer, 1280 px wide) and `visionaryx-demo.mp4`
-(1920×1080, 25 fps). The mp4 is gitignored: it is uploaded to GitHub and linked from the
+Outputs in `docs/assets/`: four 1440×900 screenshots, `visionaryx-demo.gif` (up to 26 s of
+Documents, from the samples opening to the held answer with its trace open, 1200 px wide)
+and `visionaryx-demo.mp4` (1440×900, 25 fps). The mp4 is gitignored: it is uploaded to GitHub and linked from the
 README instead.
 
 ## Cost
 
-One live run makes four Gemini generation calls (the suggested questions after the
-upload, on a lite model; the PDF answer; the chat answer; the image answer), a few
-embedding calls, and one Cloudflare image (57.6 of the 10,000 free daily neurons).
+One live run makes three Gemini generation calls (the document answer, the chat answer,
+the image answer; the samples are indexed on the server already and come with fixed
+suggested questions), an embedding call for the question, and one Cloudflare image
+(57.6 of the 10,000 free daily neurons, and one of a visitor's 20 a day).
 
-The committed assets were recorded on 2026-10-31 against
-https://visionaryx-dusky.vercel.app: 78.7 s, nothing still for longer than a hold. The
-models word their answers afresh on every run, so a new recording will differ in wording.
+The committed assets were recorded on 2026-12-07 against
+https://visionaryx-dusky.vercel.app: 82.2 s, nothing still for longer than a hold. The
+document answer cited three sources; it and the image answer came from the fallback
+model (gemini-3.5-flash-lite), the chat answer from gemini-2.5-flash. The models word
+their answers afresh on every run, so a new recording will differ in wording.

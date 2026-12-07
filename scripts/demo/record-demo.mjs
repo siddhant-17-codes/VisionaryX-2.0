@@ -29,20 +29,18 @@ const MOCK = !!process.env.DEMO_MOCK;
 const BASE_URL = process.env.VX_BASE_URL ?? (MOCK ? 'http://localhost:5199' : 'https://visionaryx-dusky.vercel.app');
 const API_URL = process.env.VX_API_URL ?? (MOCK ? 'http://localhost:8999' : 'https://visionaryx-backend.onrender.com');
 const EX = (f) => join(REPO, 'examples', f);
-const DOCS = [EX('lumen_ridge_annual_report_2025.pdf'), EX('lumen_ridge_cold_storage_plan.docx')];
 const CHART = EX('lumen_ridge_harvest_chart.png');
 const PDF_QUESTION = 'When will the new cold-storage building open, and what will it cost?';
 const CHAT_MESSAGE = 'Explain retrieval-augmented generation in three short numbered steps.';
-const IMAGE_QUESTION = 'Which year had the biggest harvest, and how much did it grow on the year before?';
+const IMAGE_QUESTION = 'Which year had the biggest harvest, and by how much?';
 const IMAGE_PROMPT = 'A watercolour of an apple orchard at sunrise, with a small wooden cold-storage barn';
-// The app's text is small, so the page is laid out at 1280×720 CSS px and drawn at 1.5×:
-// the video and screenshots are 1920×1080 with text that stays readable. The scale is
-// forced on the browser itself (a 1280×720 window at 1.5×): Playwright's emulated
-// deviceScaleFactor does not reach its video, which would come out 1280×720.
-const VIEWPORT = { width: 1280, height: 720 };
-const SCALE = 1.5;
+// A 1440×900 laptop screen at 1×: the video and the screenshots are 1440×900. The scale
+// is forced on the browser itself (--force-device-scale-factor) because Playwright's
+// emulated deviceScaleFactor does not reach its video. VX_SCALE draws it sharper.
+const VIEWPORT = { width: 1440, height: 900 };
+const SCALE = +(process.env.VX_SCALE ?? 1);
 const FRAME = { width: VIEWPORT.width * SCALE, height: VIEWPORT.height * SCALE };
-const HOLD_MS = 2500; // the only deliberate pauses: the PDF answer, the image answer, the generated image
+const HOLD_MS = 2500; // the only deliberate pauses: the hero, the PDF answer, the image answer, the generated image
 
 const stamp = new Date().toISOString().replace(/[:.]/g, '-');
 const OUT = join(HERE, 'output', stamp);
@@ -228,14 +226,16 @@ async function installMocks(page) {
     status: 200, contentType: 'text/event-stream', headers: cors,
     body: list.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''),
   });
-  const PDF_ANSWER = 'The new cold-storage building is due to open on **1 September 2026**, in time for the 2026 harvest. [1] Its approved budget is **600,000 credits**: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency. [2]';
+  const PDF_ANSWER = 'The new cold-storage building is due to open on **1 September 2026**, in time for the 2026 harvest [1]. Its approved budget is **600,000 credits**: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency [2]. The annual report adds that the co-op set aside the first 200,000 credits from 2025 results [3].';
   const CITES = [
     { number: 1, source: 'lumen_ridge_cold_storage_plan.docx', page: 0, section: 'Schedule', chunk: 'Schedule\n\nGroundworks start in March 2026. The building is due to open on 1 September 2026, in time for the 2026 harvest.', cited: true, match: 'both', strength: 1 },
     { number: 2, source: 'lumen_ridge_cold_storage_plan.docx', page: 0, section: 'Budget', chunk: 'Budget\n\nThe approved budget is 600,000 credits: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency.', cited: true, match: 'both', strength: 0.95 },
+    { number: 3, source: 'lumen_ridge_annual_report_2025.pdf', page: 3, section: null, chunk: 'Investment\n\nThe board set aside 200,000 credits from 2025 results towards the new cold-storage building.', cited: true, match: 'meaning', strength: 0.8 },
   ];
   const TRACE = { mode: 'hybrid', passages: [
-    { ...CITES[0], kept: true }, { ...CITES[1], kept: true },
-    { source: 'lumen_ridge_annual_report_2025.pdf', page: 4, section: null, number: null, match: 'words', strength: 0.6, kept: false },
+    { ...CITES[0], kept: true }, { ...CITES[1], kept: true }, { ...CITES[2], kept: true },
+    ...[[2, 'both', 0.7, true], [4, 'words', 0.6, true], [1, 'meaning', 0.55, false], [5, 'words', 0.45, false], [2, 'meaning', 0.4, false], [6, 'words', 0.3, false]]
+      .map(([page, match, strength, kept]) => ({ source: 'lumen_ridge_annual_report_2025.pdf', page, section: null, number: null, match, strength, kept })),
   ] };
   const CHAT = '1. **Retrieve**: find the passages most relevant to the question.\n2. **Augment**: add them to the prompt as context.\n3. **Generate**: the model answers from that context, citing it.';
   await page.route(`${API_URL}/**`, async (route) => {
@@ -253,10 +253,10 @@ async function installMocks(page) {
       return reply(route, s);
     }
     if (path.startsWith('/api/sessions/')) return reply(route, { detail: 'not found' }, 404);
-    await pause(path === '/api/pdf/upload' ? 4000 : 2500);
-    if (path === '/api/pdf/upload') return reply(route, { session_id: 'idx', files_processed: 2, saved: true, skipped: [],
+    await pause(path === '/api/pdf/sample' ? 1500 : 2500);
+    if (path === '/api/pdf/sample') return reply(route, { session_id: 'idx', files_processed: 2, saved: true, skipped: [],
       files: ['lumen_ridge_annual_report_2025.pdf', 'lumen_ridge_cold_storage_plan.docx'], questions: [
-      'What was the total apple harvest in 2025?', 'When does the cold store open?', 'Who is the treasurer?'] });
+      PDF_QUESTION, 'What were revenue and operating costs in 2025?', 'How much did the apple harvest grow compared with 2024?'] });
     if (path === '/api/pdf/query/stream') return events(route, [
       ['retrieval', TRACE], ['model', { model: 'gemini-2.5-flash' }], ['delta', { text: PDF_ANSWER }],
       ['done', { answer: PDF_ANSWER, citations: CITES, retrieval: TRACE, model: 'gemini-2.5-flash', kind: 'answer', saved: true }]]);
@@ -271,17 +271,19 @@ async function installMocks(page) {
 // ── The run ─────────────────────────────────────────────────────────────────
 
 async function main() {
-  if (!MOCK) {
-    // Wake the free backend first, so the recording never shows a cold start.
-    for (let i = 0; i < 30; i++) {
-      const ok = await fetch(`${API_URL}/health`).then((r) => r.ok).catch(() => false);
-      if (ok) break;
-      await pause(5000);
-    }
-  }
   const browser = await chromium.launch({
     executablePath: process.env.VX_CHROME || undefined,  // optional: use an installed Chrome
     args: [`--force-device-scale-factor=${SCALE}`, `--window-size=${VIEWPORT.width},${VIEWPORT.height}`] });
+
+  // Wake the free backend first, off camera, so the recording never shows a cold start:
+  // the workspace sidebar must say "Server awake" before anything is recorded.
+  const warm = await browser.newContext({ viewport: null });
+  const warmPage = await warm.newPage();
+  if (MOCK) await installMocks(warmPage);
+  await warmPage.goto(`${BASE_URL}/workspace/chat`, { waitUntil: 'load' });
+  await warmPage.getByRole('status').filter({ hasText: 'Server awake' }).waitFor({ timeout: 240_000 });
+  await warm.close();
+  console.log('sidebar says "Server awake"; recording');
   const context = await browser.newContext({ viewport: null, recordVideo: { dir: OUT, size: FRAME } });
   t0 = Date.now();
   const page = await context.newPage();
@@ -295,24 +297,27 @@ async function main() {
   const consoleErrors = [];
   page.on('console', (m) => m.type() === 'error' && consoleErrors.push(m.text()));
 
-  // 1. Landing: the hero, then straight to Documents through its tool card.
+  // 1. Landing: the hero (a page of the sample Word file, the cited figure marked, next
+  // to the answer that cites it), then the samples through "Try it with sample files".
   await page.goto(BASE_URL, { waitUntil: 'load' });
   await settled(page);
   await ensureCursor(page);
   await mark(page, 'start');
   await shot(page, '01-landing.png');
   const clientId = await page.evaluate(() => localStorage.getItem('vx_client_id'));
-  await glide(page, VIEWPORT.width * 0.5, VIEWPORT.height * 0.62, 900);
-  await clickAt(page, page.getByRole('link', { name: /^Documents/ }).first(), 1000);
+  const hero = page.getByRole('figure', { name: 'An answer and the page it cites' });
+  await glideTo(page, hero.locator('mark'), 1100);
+  await glideTo(page, hero.getByText('600,000 credits', { exact: true }).last(), 900);
+  await hold(page, 'hero');
+  await clickAt(page, page.getByRole('link', { name: 'Try it with sample files' }), 1000);
 
-  // 2. Documents: two files at once, one question across both, then how it was found.
+  // 2. Documents: the two sample files, one question across both, a citation opened
+  // beside the answer, then how the answer was found.
   await page.waitForURL('**/workspace/pdf');
-  await settled(page);
   await mark(page, 'pdf');
-  await upload(page, page.getByRole('button', { name: 'Add PDF or Word files' }), DOCS);
-  await mark(page, 'wait:upload');
+  await mark(page, 'wait:samples');
   await page.getByPlaceholder('Ask about these files').waitFor({ timeout: 150_000 });
-  await mark(page, 'wait-end:upload');
+  await mark(page, 'wait-end:samples');
   await settled(page);
   const box = page.getByPlaceholder('Ask about these files');
   await clickAt(page, box, 900);
@@ -322,8 +327,23 @@ async function main() {
   await page.getByRole('button', { name: /How this answer was found/ }).waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => !document.querySelector('textarea')?.disabled, null, { timeout: 30_000 });
   await mark(page, 'wait-end:pdf-answer');
-  await clickAt(page, page.getByRole('button', { name: /How this answer was found/ }), 700);
-  await glide(page, VIEWPORT.width * 0.85, VIEWPORT.height * 0.45, 700);
+  await settled(page);
+  // On a wide screen the first cited source opens beside the answer by itself; click
+  // the last citation to show that one instead.
+  const answerEl = page.locator('article[aria-busy="false"]').last();
+  const cites = answerEl.getByRole('button', { name: /^Show source \d+$/ });
+  const citeCount = await cites.count();
+  console.log(`answer cites ${citeCount} source button(s)`);
+  if (citeCount > 1) {
+    await clickAt(page, cites.last(), 900);
+    await settled(page);
+    await glideTo(page, page.getByRole('complementary', { name: 'Source' }).locator('mark').first(), 900);
+    await hold(page, 'source');
+  }
+  await clickAt(page, page.getByRole('button', { name: /How this answer was found/ }), 800);
+  await settled(page);
+  await bringIntoView(page, answerEl.locator('section').last());
+  await glide(page, VIEWPORT.width * 0.42, VIEWPORT.height * 0.62, 700);
   await settled(page);
   await shot(page, '02-pdf-answer.png');
   await hold(page, 'pdf-answer');
@@ -385,6 +405,7 @@ async function main() {
   await settled(page);
   await shot(page, '04-text-to-image.png');
   await hold(page, 'generated');
+  await glide(page, cursor.x + 90, cursor.y - 50, 800);  // the video ends on movement, after the full hold
   await mark(page, 'end');
   await pause(1000);
 
@@ -405,7 +426,7 @@ async function main() {
   }
 
   writeFileSync(join(OUT, 'timeline.json'),
-    JSON.stringify({ video: await video.path(), timeline, holds, consoleErrors, mock: MOCK }, null, 2));
+    JSON.stringify({ video: await video.path(), viewport: VIEWPORT, timeline, holds, consoleErrors, mock: MOCK }, null, 2));
   console.log(`output: ${OUT}`);
   console.log(`raw ≈ ${now().toFixed(1)}s; holds: ${holds.map((x) => `${x.name} ${(x.end - x.start).toFixed(1)}s`).join(', ')}; console errors: ${consoleErrors.length}`);
   console.log(`cleanup: ${cleanup}`);

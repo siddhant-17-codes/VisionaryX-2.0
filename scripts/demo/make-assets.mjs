@@ -26,13 +26,14 @@ import { fileURLToPath } from 'node:url';
 const HERE = dirname(fileURLToPath(import.meta.url));
 const runs = readdirSync(join(HERE, 'output')).filter((d) => /^\d{4}-/.test(d)).sort();
 const RUN = resolve(HERE, process.argv[2] ?? join('output', runs.at(-1)));
-const { video, timeline, mock } = JSON.parse(readFileSync(join(RUN, 'timeline.json'), 'utf8'));
+const { video, timeline, mock, viewport = { width: 1280 } } = JSON.parse(readFileSync(join(RUN, 'timeline.json'), 'utf8'));
 const ASSETS = mock ? join(RUN, 'assets') : resolve(HERE, '..', '..', 'docs', 'assets');
 const ffmpeg = (...args) => execFileSync('ffmpeg', ['-y', '-loglevel', 'error', ...args], { stdio: 'inherit' });
 const probe = (file) => +spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of',
   'default=nw=1:nk=1', file], { encoding: 'utf8' }).stdout.trim();
 
 const HOLD = 2.5;
+const GIF_MAX = 26;  // seconds; the GIF must stay under ~10 MB
 const WAIT_KEEP = 1.0;
 // -78 dB, not Reflect's -60: here the injected cursor is often the only thing moving, and
 // an 18 px dot changes so few pixels that -60 dB called its glides 'still' and cut them.
@@ -40,13 +41,14 @@ const FREEZE = 'freezedetect=n=-78dB:d=0.9';
 // The raw pass also looks for short stills (0.2 s), so the settled moment just before a
 // hold, which shows the same picture as the hold, is cut whole instead of lengthening it.
 const RAW_FREEZE = 'freezedetect=n=-78dB:d=0.2';
-// The marker is 50×10 CSS px; the page is drawn at (video width / 1280)×, so 75×15 at 1080p.
+// The marker is 50×10 CSS px; the page is drawn at (video width / CSS width)×.
 const width = +spawnSync('ffprobe', ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width',
   '-of', 'default=nw=1:nk=1', video], { encoding: 'utf8' }).stdout.trim();
-const S = width / 1280;
+const S = width / viewport.width;
 const [MW, MH] = [Math.round(50 * S), Math.round(10 * S)];
 const MARKER = `crop=${MW - 2}:${MH - 2}:iw-${MW - 1}:ih-${MH - 1},scale=5:1:flags=area,format=gray`;
-const COVER = `drawbox=x=iw-${MW}:y=ih-${MH}:w=${MW}:h=${MH}:color=0x08060E@1:t=fill`;
+// The cover is the page background (tailwind `ground`), so the painted-over marker does not show.
+const COVER = `drawbox=x=iw-${MW}:y=ih-${MH}:w=${MW}:h=${MH}:color=0x0F1216@1:t=fill`;
 
 // Holds are measured at -60 dB: a held frame is one frame repeated, but the encoder keeps
 // refining it for a few frames, which -78 dB would count as movement.
@@ -150,13 +152,13 @@ const filter = `${parts.join(';')};${segments.map((_, i) => `[v${i}]`).join('')}
 ffmpeg('-i', video, '-filter_complex', filter, '-map', '[out]', '-c:v', 'libx264', '-preset', 'slow',
   '-crf', '24', '-pix_fmt', 'yuv420p', '-r', '25', '-movflags', '+faststart', mp4);
 
-// 4. GIF: Documents, the 14 s that end on the held, cited answer (the question typed,
-// the answer and its sources arriving).
+// 4. GIF: Documents, from the samples opening to the held answer with its trace open
+// (the question typed, the answer streaming, a citation's source, how it was found).
 const gEnd = remap(at('hold-end:pdf-answer'));
-const gStart = Math.max(remap(at('pdf')) - 0.3, gEnd - 14);
+const gStart = Math.max(remap(at('pdf')) - 0.3, gEnd - GIF_MAX);
 const gDur = gEnd - gStart;
 const palette = join(RUN, 'palette.png');
-const gifFilters = 'fps=12,scale=1280:-1:flags=lanczos';
+const gifFilters = 'fps=12,scale=1200:-1:flags=lanczos';
 ffmpeg('-ss', `${gStart}`, '-t', `${gDur}`, '-i', mp4, '-vf', `${gifFilters},palettegen=stats_mode=diff`, palette);
 ffmpeg('-ss', `${gStart}`, '-t', `${gDur}`, '-i', mp4, '-i', palette,
   '-lavfi', `${gifFilters} [x]; [x][1:v] paletteuse=dither=bayer:bayer_scale=5:diff_mode=rectangle`,
