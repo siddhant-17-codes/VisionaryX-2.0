@@ -2,7 +2,7 @@
   "name": "VisionaryX",
   "short_name": "VisionaryX",
   "description": "Ask your documents and see how every answer was found.",
-  "start_url": "/workspace/pdf",
+  "start_url": "/",
   "display": "standalone",
   "background_color": "#0F1216",
   "theme_color": "#0F1216",
