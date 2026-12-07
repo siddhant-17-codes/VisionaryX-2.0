@@ -8,6 +8,8 @@ import Notice from "../components/feedback/Notice";
 import PDFUploader from "../components/pdf/PDFUploader";
 import { usePDF } from "../hooks/usePDF";
 
+const MAX_FILES = 5;  // same limit as the server
+
 const wide = () => typeof window !== "undefined" && window.matchMedia?.("(min-width: 1024px)").matches;
 
 export default function PDFChat() {
@@ -15,7 +17,8 @@ export default function PDFChat() {
   const navigate = useNavigate();
   // "Try it with sample files" on the landing page opens the samples in a new conversation.
   const wantsSamples = Boolean(location.state?.samples);
-  const doc = usePDF(location.state?.sessionId || null, { fresh: wantsSamples });
+  const freshStart = location.state?.fresh || null;  // "New conversation" in the sidebar
+  const doc = usePDF(location.state?.sessionId || null, { fresh: wantsSamples || Boolean(freshStart) });
   const { messages, indexed, files, error, phase, loading } = doc;
   const [active, setActive] = useState(null);      // { index, number } of the source shown
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -29,6 +32,13 @@ export default function PDFChat() {
     navigate(location.pathname, { replace: true, state: null });
     doc.addSamples();
   }, [wantsSamples]);  // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!freshStart) return;
+    doc.reset();
+    setActive(null);
+    navigate(location.pathname, { replace: true, state: null });
+  }, [freshStart]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow the answer as it streams, without scrolling the whole page.
   useEffect(() => {
@@ -66,8 +76,12 @@ export default function PDFChat() {
         {indexed && (
           <div className="flex gap-2">
             <input ref={fileInput} type="file" accept=".pdf,.docx" multiple className="hidden"
-                   onChange={(e) => { const l = Array.from(e.target.files); e.target.value = ""; if (l.length) doc.addFiles(l, { fresh: true }); }} />
-            <button type="button" className="btn-outline py-1.5 text-[14px]" onClick={() => fileInput.current.click()} disabled={doc.uploading}>New files</button>
+                   onChange={(e) => { const l = Array.from(e.target.files); e.target.value = ""; if (l.length) doc.addFiles(l, { add: true }); }} />
+            <button type="button" className="btn-outline py-1.5 text-[14px]" onClick={() => fileInput.current.click()}
+                    disabled={doc.uploading || files.length >= MAX_FILES}
+                    title={files.length >= MAX_FILES ? `A conversation holds up to ${MAX_FILES} files. Start a new conversation for more.` : `Add more files to this conversation (up to ${MAX_FILES} in all)`}>
+              {doc.uploading ? "Adding…" : "Add files"}
+            </button>
           </div>
         )}
       </header>

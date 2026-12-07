@@ -65,7 +65,7 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
     indexRef.current = data.session_id;
     setSuggested(data.questions || []);
     setFiles(data.files || objects.map((f) => f.name));
-    setFileObjects(objects);
+    setFileObjects((had) => (keepMessages ? [...had, ...objects] : objects));
     setReport({ skipped: data.skipped || [], saved: data.saved !== false });
     setIndexed(true);
     if (!keepMessages) setMessages([]);
@@ -74,14 +74,14 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
     window.dispatchEvent(new Event("vx:sessions-changed"));  // the files name the conversation
   };
 
-  // fresh: new files start a new conversation; the old one stays in Recent with its own files.
-  const addFiles = async (list, { keepMessages = false, fresh = false } = {}) => {
+  // add: the files join this conversation's files (up to 5), and the answers so far stay.
+  const addFiles = async (list, { keepMessages = false, add = false } = {}) => {
     setUploading(true); setError(null); setPendingFiles(list.map((f) => f.name));
     try {
       await wakeServer();
-      if (fresh) chatRef.current = null;
       const chatId = await ensureChat();
-      apply(await uploadPDFs(list, chatId), list, keepMessages);
+      const addTo = add ? indexRef.current : null;
+      apply(await uploadPDFs(list, chatId, addTo), list, keepMessages || add);
     } catch (e) { setError(e); }
     finally { setUploading(false); setPendingFiles([]); }
   };
@@ -118,6 +118,7 @@ export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
       const show = (patch) => { draft = { ...draft, ...patch }; setMessages([...updated, draft]); };
       const final = await streamPDF(indexRef.current, question, history, chatRef.current, {
         retrieval: (retrieval) => show({ retrieval }),
+        look: () => { setPhase("looking"); show({ looking: true }); },  // a miss: reading more passages
         model: ({ model }) => { setPhase("writing"); show({ model }); },
         delta: ({ text }) => show({ content: draft.content + text }),
       }, { signal: controller.signal });

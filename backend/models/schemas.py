@@ -69,7 +69,8 @@ class PDFQueryResponse(BaseModel):
     model: str | None = None
     # "answer": written by a model. "passages": every model was out of quota or down,
     # so the best-matching passages are returned on their own.
-    kind: Literal["answer", "passages"] = "answer"
+    # "not_found": even a second, wider look found nothing; the closest passages come with it.
+    kind: Literal["answer", "passages", "not_found"] = "answer"
     resumes_at: str | None = None  # kind "passages": when written answers should be back (ISO, UTC)
     retrieval: RetrievalInfo | None = None
     saved: bool = False

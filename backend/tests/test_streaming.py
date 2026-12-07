@@ -83,3 +83,59 @@ def test_stream_is_rate_limited_with_the_other_gemini_routes(client):
     for _ in range(20):
         client.post("/api/chat/stream", json={"message": "hi"}, headers=ip)
     assert client.post("/api/chat", json={"message": "hi"}, headers=ip).status_code == 429
+
+
+MISS = "This information is not available in the uploaded documents."
+
+
+def _narrow_first_look(monkeypatch):
+    """The first look keeps one passage, so the second look has more to read."""
+    from services import rag_service
+    original = rag_service.retrieve
+    monkeypatch.setattr(rag_service, "retrieve",
+                        lambda idx, q, *a, **kw: original(idx, q, *a, **kw) if a or kw else original(idx, q, k_final=1))
+
+
+def test_a_miss_gets_a_second_wider_look_that_can_answer(client, uploaded_pdf, gemini, monkeypatch):
+    _narrow_first_look(monkeypatch)
+    gemini.queue = [MISS, "The total was 1,870 tonnes [2]."]
+    got = events(client.post("/api/pdf/query/stream", json={
+        "session_id": uploaded_pdf.session_id, "question": "total harvest?", "chat_session_id": uploaded_pdf.chat_id}))
+    names = [n for n, _ in got]
+    assert "look" in names and names.count("retrieval") == 2
+    shown = "".join(d["text"] for n, d in got if n == "delta")
+    assert MISS not in shown  # the miss was never shown and then taken back
+    done = got[-1][1]
+    assert done["kind"] == "answer" and done["answer"] == "The total was 1,870 tonnes [2]."
+    assert [c["number"] for c in done["citations"] if c["cited"]] == [2]
+
+
+def test_a_second_miss_says_so_gently_with_the_closest_passages(client, uploaded_pdf, gemini, monkeypatch):
+    _narrow_first_look(monkeypatch)
+    gemini.queue = [MISS, MISS]
+    got = events(client.post("/api/pdf/query/stream", json={
+        "session_id": uploaded_pdf.session_id, "question": "website address?"}))
+    assert not [d for n, d in got if n == "delta"]
+    done = got[-1][1]
+    assert done["kind"] == "not_found" and "couldn’t find this in your files" in done["answer"]
+    assert "not available" not in done["answer"]
+    assert 1 <= len(done["citations"]) <= 3 and not any(c["cited"] for c in done["citations"])
+
+
+def test_plain_route_also_takes_a_second_look(client, uploaded_pdf, gemini, monkeypatch):
+    _narrow_first_look(monkeypatch)
+    gemini.queue = [MISS, "Found it [1]."]
+    body = client.post("/api/pdf/query", json={"session_id": uploaded_pdf.session_id, "question": "q?"}).json()
+    assert body["kind"] == "answer" and body["answer"] == "Found it [1]."
+
+
+def test_no_second_look_when_it_would_read_nothing_new(client, uploaded_pdf, gemini, monkeypatch):
+    from services import rag_service
+    original = rag_service.retrieve
+    monkeypatch.setattr(rag_service, "retrieve",  # the first look already reads every passage
+                        lambda idx, q, *a, **kw: original(idx, q, 16, 12, keep_all=True))
+    gemini.answer = MISS
+    before = len(gemini.prompts)
+    body = client.post("/api/pdf/query", json={"session_id": uploaded_pdf.session_id, "question": "q?"}).json()
+    assert body["kind"] == "not_found"
+    assert len(gemini.prompts) - before == 1

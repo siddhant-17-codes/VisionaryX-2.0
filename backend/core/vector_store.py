@@ -23,8 +23,11 @@ def _indexed(store: FAISS, persisted: bool = True) -> IndexedDocuments:
                             docs=docs, persisted=persisted)
 
 
-def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, list[Chunk]]]) -> IndexedDocuments:
-    """Index already-extracted chunks: (filename, chunks) per file.
+def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, list[Chunk]]],
+                       base: IndexedDocuments | None = None) -> IndexedDocuments:
+    """Index already-extracted chunks: (filename, chunks) per file. With `base`, the new
+    passages are added to a copy of that index (files added to a conversation); the base
+    itself is never changed, since other requests may be reading it.
 
     The index is cached in memory first and then saved to Supabase. If the save fails
     the files can still be asked about while this server runs; `persisted` says so."""
@@ -41,6 +44,10 @@ def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, li
         logger.debug(f"Chunked {filename}: {len(chunks)} chunks")
 
     store = FAISS.from_documents(all_docs, _get_embeddings())
+    if base is not None:
+        combined = _deserialize_store(_serialize_store(base.store))  # a copy; only new passages are embedded
+        combined.merge_from(store)
+        store = combined
     indexed = _indexed(store)
     try:
         save_faiss_index(session_id, owner_id, _serialize_store(store))
@@ -48,7 +55,7 @@ def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, li
         logger.error(f"Could not save FAISS index {session_id} (kept in memory only): {e}")
         indexed.persisted = False
     cache.put((session_id, owner_id), indexed)
-    logger.info(f"Built FAISS index: {session_id} | {len(all_docs)} docs | saved={indexed.persisted}")
+    logger.info(f"Built FAISS index: {session_id} | {len(indexed.docs)} docs | saved={indexed.persisted}")
     return indexed
 
 
@@ -87,3 +94,8 @@ def _serialize_store(store: FAISS) -> bytes:
 
 def _deserialize_store(data: bytes) -> FAISS:
     return faiss_codec.loads(data, _get_embeddings())
+
+
+def indexed_files(indexed: IndexedDocuments) -> list[str]:
+    """The file names in an index, in the order they were added."""
+    return list(dict.fromkeys(d.metadata.get("source") for d in indexed.docs if d.metadata.get("source")))

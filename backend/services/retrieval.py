@@ -89,8 +89,10 @@ def _meaning_search(indexed: IndexedDocuments, query: str, k: int) -> list[tuple
     return pairs
 
 
-def retrieve(indexed: IndexedDocuments, query: str) -> Retrieval:
-    k = min(K_EACH, len(indexed.docs))
+def retrieve(indexed: IndexedDocuments, query: str, k_each: int = K_EACH, k_final: int = K_FINAL,
+             keep_all: bool = False) -> Retrieval:
+    """keep_all: the "second look" after a miss, which sends every candidate to the model."""
+    k = min(k_each, len(indexed.docs))
     if k == 0:
         return Retrieval(passages=[], mode="hybrid", threshold=None)
 
@@ -108,7 +110,7 @@ def retrieve(indexed: IndexedDocuments, query: str) -> Retrieval:
         p.keyword_rank = rank
         p.rrf += 1 / (RRF_K + rank + 1)
 
-    ranked = sorted(passages.values(), key=lambda p: -p.rrf)[:K_FINAL]
+    ranked = sorted(passages.values(), key=lambda p: -p.rrf)[:k_final]
 
     threshold = None
     if mode == "hybrid":
@@ -121,6 +123,9 @@ def retrieve(indexed: IndexedDocuments, query: str) -> Retrieval:
         for p in ranked:
             p.kept = p.keyword_rank is not None
 
+    if keep_all:
+        for p in ranked:
+            p.kept = True
     if ranked and not any(p.kept for p in ranked):
         logger.warning("No passage passed the filters; keeping the top 2")
         for p in ranked[:2]:

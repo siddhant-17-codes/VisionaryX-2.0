@@ -2,7 +2,7 @@ import { useState } from "react";
 import toast from "react-hot-toast";
 import { localTime } from "../../utils/time";
 import Notice from "../feedback/Notice";
-import { CopyIcon } from "../icons/Icons";
+import { CopyIcon, SearchIcon } from "../icons/Icons";
 import AnswerText from "./AnswerText";
 import TracePanel from "./TracePanel";
 import { sourceLabel } from "./sources";
@@ -33,6 +33,35 @@ export default function DocAnswer({ message, active, onCite, phase }) {
     );
   }
 
+  // Even a second, wider look found nothing. Not an error and not a claim that the file
+  // lacks it: say what happened, show the closest passages, and leave the conversation open.
+  if (kind === "not_found") {
+    return (
+      <article className="max-w-[720px] animate-fade-up">
+        <p className="m-0 flex gap-2.5 text-[16px] leading-relaxed text-ink">
+          <SearchIcon className="text-muted flex-shrink-0 mt-[5px]" />
+          <span>{content}</span>
+        </p>
+        {citations.length > 0 && (
+          <details className="mt-3 ml-[26px] group">
+            <summary className="cursor-pointer text-[14px] text-muted hover:text-ink list-none flex items-center gap-1.5">
+              <span className="transition-transform group-open:rotate-90" aria-hidden="true">›</span>
+              Closest passages ({citations.length})
+            </summary>
+            <ol className="list-none m-0 mt-3 p-0 flex flex-col gap-3 border-l border-rule pl-4">
+              {citations.map((c) => (
+                <li key={c.number}>
+                  <div className="font-mono text-[12px] text-dim">{sourceLabel(c)}</div>
+                  <p className="m-0 mt-1 font-serif text-[15px] leading-[1.55] text-muted whitespace-pre-line line-clamp-4">{c.chunk}</p>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
+      </article>
+    );
+  }
+
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(stripMarkers(content));
@@ -46,7 +75,8 @@ export default function DocAnswer({ message, active, onCite, phase }) {
         <AnswerText text={content} numbers={streaming ? null : numbers} active={active} onCite={onCite} />
       ) : (
         <p className="m-0 text-[15px] text-muted" role="status">
-          {phase === "writing" ? "Writing the answer…" : retrieval ? `Read ${retrieval.passages.length} passages. Writing the answer…` : "Finding the passages…"}
+          {message.looking ? "Nothing yet. Reading more of your files…"
+            : phase === "writing" ? "Writing the answer…" : retrieval ? `Read ${retrieval.passages.length} passages. Writing the answer…` : "Finding the passages…"}
         </p>
       )}
       {streaming && content && <span className="inline-block w-2 h-4 align-middle bg-brand/70 animate-pulse ml-0.5" aria-hidden="true" />}
