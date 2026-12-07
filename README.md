@@ -23,7 +23,7 @@ landing page, then Documents with the two sample files (a question, its three ci
 sources, a citation opened beside the answer, and how the answer was found), then Chat,
 Images and Generate:
 
-https://github.com/user-attachments/assets/c9dcaeee-b7f1-4961-b965-6b8ca4d2f264
+https://github.com/user-attachments/assets/4362bff1-e3a7-43d3-9988-8f6b64cbcabb
 
 **At a glance:** four AI features in one workspace · hybrid retrieval (FAISS meaning
 search + BM25 keyword search, merged with reciprocal rank fusion) · answers that cite
