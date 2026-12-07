@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import DocAnswer from "../components/answer/DocAnswer";
 import SourcePanel from "../components/answer/SourcePanel";
 import ChatInput from "../components/chat/ChatInput";
@@ -12,16 +12,23 @@ const wide = () => typeof window !== "undefined" && window.matchMedia?.("(min-wi
 
 export default function PDFChat() {
   const location = useLocation();
-  const doc = usePDF(location.state?.sessionId || null);
+  const navigate = useNavigate();
+  // "Try it with sample files" on the landing page opens the samples in a new conversation.
+  const wantsSamples = Boolean(location.state?.samples);
+  const doc = usePDF(location.state?.sessionId || null, { fresh: wantsSamples });
   const { messages, indexed, files, error, phase, loading } = doc;
   const [active, setActive] = useState(null);      // { index, number } of the source shown
   const [sheetOpen, setSheetOpen] = useState(false);
   const listRef = useRef(null);
   const fileInput = useRef(null);
 
-  // "Try it with sample files" on the landing page opens the samples straight away.
-  const wantsSamples = Boolean(location.state?.samples);
-  useEffect(() => { if (wantsSamples) doc.addSamples(); }, [wantsSamples]);  // eslint-disable-line react-hooks/exhaustive-deps
+  // Only once: the browser keeps this state through a reload, which would otherwise
+  // open the samples again in another empty conversation.
+  useEffect(() => {
+    if (!wantsSamples) return;
+    navigate(location.pathname, { replace: true, state: null });
+    doc.addSamples();
+  }, [wantsSamples]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   // Follow the answer as it streams, without scrolling the whole page.
   useEffect(() => {

@@ -10,7 +10,9 @@ const STORAGE_KEY = "vx_active_pdf_session";
 
 /** Documents: upload or samples, then questions answered as a stream.
  *  phase: "idle" | "waking" (server starting; the question is held) | "finding" | "writing". */
-export function usePDF(restoreSessionId = null) {
+/** fresh: start a new conversation instead of reopening the last one
+ *  (the landing page's "Try it with sample files"). */
+export function usePDF(restoreSessionId = null, { fresh = false } = {}) {
   const [messages, setMessages] = useState([]);
   const [suggested, setSuggested] = useState([]);
   const [files, setFiles] = useState([]);              // names of the indexed files
@@ -32,7 +34,7 @@ export function usePDF(restoreSessionId = null) {
   messagesRef.current = messages;
 
   useEffect(() => {
-    const existing = restoreSessionId || localStorage.getItem(STORAGE_KEY);
+    const existing = restoreSessionId || (!fresh && localStorage.getItem(STORAGE_KEY));
     if (!existing) return;
     getSession(existing).then((s) => {
       chatRef.current = s.id;
@@ -44,7 +46,7 @@ export function usePDF(restoreSessionId = null) {
     }).catch((e) => {
       if (!isNotFound(e)) notifyError(e, "Couldn’t load your last document chat.", "session-restore");
     });
-  }, [restoreSessionId]);
+  }, [restoreSessionId]);  // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => () => abortRef.current?.abort(), []);
 

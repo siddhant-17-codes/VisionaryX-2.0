@@ -84,6 +84,19 @@ describe("Documents", () => {
     expect(pdfApi.uploadPDFs).toHaveBeenCalledWith(expect.any(Array), "c2");
   });
 
+  it("opens the landing page's samples once, in a new conversation", async () => {
+    localStorage.setItem("vx_active_pdf_session", "old");
+    pdfApi.openSamples.mockResolvedValue(SAMPLES);
+    render(
+      <MemoryRouter initialEntries={[{ pathname: "/workspace/pdf", state: { samples: true } }]}>
+        <PDFChat />
+      </MemoryRouter>,
+    );
+    expect(await screen.findByRole("button", { name: "When will it open?" })).toBeInTheDocument();
+    expect(sessionsApi.getSession).not.toHaveBeenCalled();  // the last conversation is not reopened
+    expect(pdfApi.openSamples).toHaveBeenCalledTimes(1);
+  });
+
   it("lists files that could not be read", async () => {
     pdfApi.uploadPDFs.mockResolvedValue({ ...SAMPLES, files: ["a.pdf"], skipped: [{ filename: "scan.pdf", reason: "No readable text; it looks scanned." }] });
     page();
