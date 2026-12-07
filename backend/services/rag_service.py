@@ -144,9 +144,32 @@ def _search_text(question: str, history: list[ChatMessage]) -> str:
     return question
 
 
-def query_documents(
-    session_id: str, owner_id: str, question: str, history: list[ChatMessage]
-) -> PDFQueryResponse:
+@dataclass
+class PreparedQuery:
+    """Everything decided before a model is called: the numbered sources, the context
+    and the retrieval trace. The plain and the streaming routes both start here."""
+    question: str
+    history: list[ChatMessage]
+    sources: list[_Source]
+    info: RetrievalInfo
+    context: str
+    early: PDFQueryResponse | None = None  # set when there is nothing to send to a model
+
+    @property
+    def numbers(self) -> set[int]:
+        return {s.number for s in self.sources}
+
+    def citations(self, cited: set[int]) -> list[Citation]:
+        out = []
+        for s in self.sources:
+            source, page, section = _location(s.doc)
+            best = s.passages[0]
+            out.append(Citation(source=source, page=page, section=section, chunk=s.text, number=s.number,
+                                cited=s.number in cited, match=best.match, strength=best.strength))
+        return out
+
+
+def prepare_query(session_id: str, owner_id: str, question: str, history: list[ChatMessage]) -> PreparedQuery:
     logger.info(f"Query | session={session_id} | question='{question[:60]}...'")
 
     indexed = load_indexed_documents(session_id, owner_id)
@@ -156,37 +179,43 @@ def query_documents(
 
     found = retrieve(indexed, _search_text(question, history))
     if not found.passages:
-        return PDFQueryResponse(answer=NO_MATCH, citations=[],
-                                retrieval=RetrievalInfo(mode=found.mode, passages=[]))
+        info = RetrievalInfo(mode=found.mode, passages=[])
+        return PreparedQuery(question, history, [], info, "",
+                             early=PDFQueryResponse(answer=NO_MATCH, citations=[], retrieval=info))
 
     sources = _number_sources(found.kept)
     numbers = {_location(s.doc): s.number for s in sources}
     info = _retrieval_info(found.mode, found.passages, numbers)
-
-    def citations(cited: set[int]) -> list[Citation]:
-        out = []
-        for s in sources:
-            source, page, section = _location(s.doc)
-            best = s.passages[0]
-            out.append(Citation(source=source, page=page, section=section, chunk=s.text, number=s.number,
-                                cited=s.number in cited, match=best.match, strength=best.strength))
-        return out
-
     context = "\n\n".join(f"[{s.number}] ({s.label()})\n{s.text}" for s in sources)
-    try:
-        generated = query_with_context(question, context, history)
-    except (LLMQuotaError, LLMUnavailableError) as e:
-        # Search still worked: hand back the passages instead of an error.
-        logger.warning(f"No model could answer ({type(e).__name__}); returning passages only")
-        retry_after = getattr(e, "retry_after", None)
-        resumes_at = (datetime.now(UTC) + timedelta(seconds=retry_after)).isoformat() if retry_after else None
-        return PDFQueryResponse(answer=PASSAGES_ONLY, citations=citations(set()), kind="passages",
-                                resumes_at=resumes_at, retrieval=info)
+    return PreparedQuery(question, history, sources, info, context)
 
-    cited = cited_numbers(generated.text, set(numbers.values()))
-    if not cited and NOT_IN_DOCUMENTS not in generated.text:
+
+def passages_only(prepared: PreparedQuery, error: Exception) -> PDFQueryResponse:
+    """Search still worked but no model can write: hand back the passages instead of an error."""
+    logger.warning(f"No model could answer ({type(error).__name__}); returning passages only")
+    retry_after = getattr(error, "retry_after", None)
+    resumes_at = (datetime.now(UTC) + timedelta(seconds=retry_after)).isoformat() if retry_after else None
+    return PDFQueryResponse(answer=PASSAGES_ONLY, citations=prepared.citations(set()), kind="passages",
+                            resumes_at=resumes_at, retrieval=prepared.info)
+
+
+def finish(prepared: PreparedQuery, text: str, model: str) -> PDFQueryResponse:
+    cited = cited_numbers(text, prepared.numbers)
+    if not cited and NOT_IN_DOCUMENTS not in text:
         # The model ignored the [n] format: every passage it was given may have been used.
-        cited = set(numbers.values())
-    logger.info(f"Answered with {len(sources)} sources | cited {sorted(cited)} | model={generated.model}")
-    return PDFQueryResponse(answer=generated.text, citations=citations(cited), model=generated.model,
-                            retrieval=info)
+        cited = prepared.numbers
+    logger.info(f"Answered with {len(prepared.sources)} sources | cited {sorted(cited)} | model={model}")
+    return PDFQueryResponse(answer=text, citations=prepared.citations(cited), model=model, retrieval=prepared.info)
+
+
+def query_documents(
+    session_id: str, owner_id: str, question: str, history: list[ChatMessage]
+) -> PDFQueryResponse:
+    prepared = prepare_query(session_id, owner_id, question, history)
+    if prepared.early:
+        return prepared.early
+    try:
+        generated = query_with_context(question, prepared.context, history)
+    except (LLMQuotaError, LLMUnavailableError) as e:
+        return passages_only(prepared, e)
+    return finish(prepared, generated.text, generated.model)

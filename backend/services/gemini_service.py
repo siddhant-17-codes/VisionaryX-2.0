@@ -1,4 +1,5 @@
 import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -30,6 +31,9 @@ class _Model:
 
     def generate_content(self, contents, config: types.GenerateContentConfig | None = None):
         return get_client().models.generate_content(model=self.name, contents=contents, config=config)
+
+    def generate_content_stream(self, contents, config: types.GenerateContentConfig | None = None):
+        return get_client().models.generate_content_stream(model=self.name, contents=contents, config=config)
 
 
 _chain = [(name, _Model(name)) for name in settings.gemini_model_list]
@@ -214,3 +218,62 @@ def analyze_image(image_bytes: bytes, prompt: str) -> Generated:
     except Exception as e:
         logger.error(f"Image analysis failed: {e}")
         raise _as_llm_error(e) from e
+
+
+# ── Streaming ────────────────────────────────────────────────────────────────
+
+def _stream(contents, system: str | None = None) -> tuple[str, Iterator[str]]:
+    """Start the first model in the chain that accepts the request and return its name
+    and its text as it arrives. Falling back to the next model is only possible before
+    the first piece of text: after that the visitor is already reading it."""
+    config = types.GenerateContentConfig(system_instruction=system) if system else None
+    last_error: Exception | None = None
+    failures: list[Exception] = []
+    for name, model in _chain:
+        try:
+            pieces = iter(model.generate_content_stream(contents, config=config))
+            first = next(pieces)  # quota and overload errors surface here
+        except StopIteration:
+            raise LLMError(f"{name} returned no text") from None
+        except Exception as e:
+            if not _should_fall_back(e):
+                raise
+            logger.warning(f"Gemini model {name} failed to start streaming ({type(e).__name__}): {e}")
+            last_error = e
+            failures.append(e)
+            continue
+        _set_ai_limited(False)
+
+        def text(first=first, pieces=pieces):
+            if first.text:
+                yield first.text
+            for piece in pieces:
+                if piece.text:
+                    yield piece.text
+        return name, text()
+    if failures and all(_is_quota(e) for e in failures):
+        _set_ai_limited(True)
+    raise last_error or LLMUnavailableError()
+
+
+def _typed_stream(start) -> tuple[str, Iterator[str]]:
+    try:
+        name, pieces = start()
+    except Exception as e:
+        raise _as_llm_error(e) from e
+
+    def guarded():
+        try:
+            yield from pieces
+        except Exception as e:
+            raise _as_llm_error(e) from e
+    return name, guarded()
+
+
+def stream_chat(message: str, history: list[ChatMessage]) -> tuple[str, Iterator[str]]:
+    return _typed_stream(lambda: _stream([*_turns(history), _user(message)]))
+
+
+def stream_query_with_context(question: str, context: str, history: list[ChatMessage]) -> tuple[str, Iterator[str]]:
+    turn = _user(f"Context (numbered passages):\n{context}\n\nQuestion: {question}")
+    return _typed_stream(lambda: _stream([*_turns(history), turn], system=RAG_INSTRUCTION))

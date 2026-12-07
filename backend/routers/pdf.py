@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from config.logger import setup_logger
-from core.exceptions import FileTooLargeError
+from core.exceptions import FileTooLargeError, LLMQuotaError, LLMUnavailableError, VisionaryXError
 from core.rate_limit import gemini_limit, upload_limit
 from core.storage import update_session_pdf
 from models.schemas import History, PDFQueryResponse, SessionRef, UserText
@@ -17,7 +17,9 @@ from routers.deps import (
     read_capped,
     save_turn,
 )
-from services.rag_service import process_files, query_documents
+from routers.streaming import event, sse
+from services.gemini_service import stream_query_with_context
+from services.rag_service import finish, passages_only, prepare_query, process_files, query_documents
 from services.sample_service import SAMPLE_FILES, SAMPLE_QUESTIONS, open_samples
 
 router = APIRouter(prefix="/api/pdf", tags=["pdf"])
@@ -128,3 +130,35 @@ def query_pdf(request: PersistentPDFQueryRequest, owner: str = Depends(owner_id)
     result.saved = save_turn(chat_session, request.question, result.answer,
                              result.model if result.kind == "answer" else None)
     return result
+
+
+@router.post("/query/stream", dependencies=[Depends(gemini_limit)])
+def stream_pdf_query(request: PersistentPDFQueryRequest, owner: str = Depends(owner_id)):
+    chat_session = lookup_session(request.chat_session_id, owner)
+    prepared = prepare_query(request.session_id, owner, request.question, request.history)
+
+    def events():
+        yield event("retrieval", prepared.info)  # the trace shows while the answer is written
+        if prepared.early:
+            final = prepared.early
+        else:
+            parts = []
+            try:
+                model, pieces = stream_query_with_context(request.question, prepared.context, request.history)
+                yield event("model", {"model": model})
+                for piece in pieces:
+                    parts.append(piece)
+                    yield event("delta", {"text": piece})
+                final = finish(prepared, "".join(parts), model)
+            except (LLMQuotaError, LLMUnavailableError) as e:
+                if parts:  # text already shown; say it stopped instead of swapping in passages
+                    yield event("error", {"error": e.message, "type": type(e).__name__})
+                    return
+                final = passages_only(prepared, e)
+            except VisionaryXError as e:
+                yield event("error", {"error": e.message, "type": type(e).__name__})
+                return
+        final.saved = save_turn(chat_session, request.question, final.answer,
+                                final.model if final.kind == "answer" else None)
+        yield event("done", final)
+    return sse(events())
