@@ -150,7 +150,7 @@ const filter = `${parts.join(';')};${segments.map((_, i) => `[v${i}]`).join('')}
 ffmpeg('-i', video, '-filter_complex', filter, '-map', '[out]', '-c:v', 'libx264', '-preset', 'slow',
   '-crf', '24', '-pix_fmt', 'yuv420p', '-r', '25', '-movflags', '+faststart', mp4);
 
-// 4. GIF: PDF Chat, the 14 s that end on the held, cited answer (the question typed,
+// 4. GIF: Documents, the 14 s that end on the held, cited answer (the question typed,
 // the answer and its sources arriving).
 const gEnd = remap(at('hold-end:pdf-answer'));
 const gStart = Math.max(remap(at('pdf')) - 0.3, gEnd - 14);

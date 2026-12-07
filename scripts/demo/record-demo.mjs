@@ -219,16 +219,32 @@ async function upload(page, zone, files) {
 async function installMocks(page) {
   const chart = readFileSync(CHART).toString('base64');
   const sessions = [];
+  const cors = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' };
   const reply = (route, body, status = 200) => route.fulfill({
-    status, contentType: 'application/json', body: JSON.stringify(body),
-    headers: { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Headers': '*' },
+    status, contentType: 'application/json', body: JSON.stringify(body), headers: cors,
   });
+  // Server-sent events, as the streaming routes send them (all at once is fine here).
+  const events = (route, list) => route.fulfill({
+    status: 200, contentType: 'text/event-stream', headers: cors,
+    body: list.map(([name, data]) => `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`).join(''),
+  });
+  const PDF_ANSWER = 'The new cold-storage building is due to open on **1 September 2026**, in time for the 2026 harvest. [1] Its approved budget is **600,000 credits**: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency. [2]';
+  const CITES = [
+    { number: 1, source: 'lumen_ridge_cold_storage_plan.docx', page: 0, section: 'Schedule', chunk: 'Schedule\n\nGroundworks start in March 2026. The building is due to open on 1 September 2026, in time for the 2026 harvest.', cited: true, match: 'both', strength: 1 },
+    { number: 2, source: 'lumen_ridge_cold_storage_plan.docx', page: 0, section: 'Budget', chunk: 'Budget\n\nThe approved budget is 600,000 credits: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency.', cited: true, match: 'both', strength: 0.95 },
+  ];
+  const TRACE = { mode: 'hybrid', passages: [
+    { ...CITES[0], kept: true }, { ...CITES[1], kept: true },
+    { source: 'lumen_ridge_annual_report_2025.pdf', page: 4, section: null, number: null, match: 'words', strength: 0.6, kept: false },
+  ] };
+  const CHAT = '1. **Retrieve**: find the passages most relevant to the question.\n2. **Augment**: add them to the prompt as context.\n3. **Generate**: the model answers from that context, citing it.';
   await page.route(`${API_URL}/**`, async (route) => {
     const req = route.request();
     const path = new URL(req.url()).pathname;
     if (req.method() === 'OPTIONS') return reply(route, {});
     if (path === '/health') return reply(route, { status: 'ok' });
     if (path === '/api/generate/status') return reply(route, { available: true, resumes_at: null });
+    if (path === '/api/status') return reply(route, { server: 'ok', history: 'ok', ai: { state: 'ok', since: null }, images: { state: 'ok', resumes_at: null } });
     if (path === '/api/sessions' && req.method() === 'GET') return reply(route, sessions);
     if (path === '/api/sessions' && req.method() === 'POST') {
       const s = { id: `mock-${sessions.length}`, title: 'New chat', mode: JSON.parse(req.postData()).mode,
@@ -238,16 +254,15 @@ async function installMocks(page) {
     }
     if (path.startsWith('/api/sessions/')) return reply(route, { detail: 'not found' }, 404);
     await pause(path === '/api/pdf/upload' ? 4000 : 2500);
-    if (path === '/api/pdf/upload') return reply(route, { session_id: 'idx', files_processed: 2, questions: [
+    if (path === '/api/pdf/upload') return reply(route, { session_id: 'idx', files_processed: 2, saved: true, skipped: [],
+      files: ['lumen_ridge_annual_report_2025.pdf', 'lumen_ridge_cold_storage_plan.docx'], questions: [
       'What was the total apple harvest in 2025?', 'When does the cold store open?', 'Who is the treasurer?'] });
-    if (path === '/api/pdf/query') return reply(route, {
-      answer: 'The new cold-storage building is due to open on **1 September 2026**, in time for the 2026 harvest. The board approved a budget of **600,000 credits**: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency.',
-      citations: [
-        { source: 'lumen_ridge_cold_storage_plan.docx', page: 0, section: 'Schedule', chunk: 'Groundworks start in March 2026. The building is due to open on 1 September 2026...' },
-        { source: 'lumen_ridge_annual_report_2025.pdf', page: 4, section: null, chunk: 'The board approved a new cold-storage building costing 600,000 credits...' },
-      ] });
-    if (path === '/api/chat') return reply(route, { reply: '1. **Retrieve**: find the passages most relevant to the question.\n2. **Augment**: add them to the prompt as context.\n3. **Generate**: the model answers from that context, citing it.' });
-    if (path === '/api/image/query') return reply(route, { answer: '**2025** had the biggest harvest, at **1,870 tonnes**, up **200 tonnes** (about 12%) on 2024.' });
+    if (path === '/api/pdf/query/stream') return events(route, [
+      ['retrieval', TRACE], ['model', { model: 'gemini-2.5-flash' }], ['delta', { text: PDF_ANSWER }],
+      ['done', { answer: PDF_ANSWER, citations: CITES, retrieval: TRACE, model: 'gemini-2.5-flash', kind: 'answer', saved: true }]]);
+    if (path === '/api/chat/stream') return events(route, [
+      ['model', { model: 'gemini-2.5-flash' }], ['delta', { text: CHAT }], ['done', { reply: CHAT, model: 'gemini-2.5-flash', saved: true }]]);
+    if (path === '/api/image/query') return reply(route, { answer: '**2025** had the biggest harvest, at **1,870 tonnes**, up **200 tonnes** (about 12%) on 2024.', model: 'gemini-2.5-flash' });
     if (path === '/api/generate/image') return reply(route, { image_base64: chart });
     return reply(route, { detail: 'unmocked' }, 404);
   });
@@ -265,6 +280,7 @@ async function main() {
     }
   }
   const browser = await chromium.launch({
+    executablePath: process.env.VX_CHROME || undefined,  // optional: use an installed Chrome
     args: [`--force-device-scale-factor=${SCALE}`, `--window-size=${VIEWPORT.width},${VIEWPORT.height}`] });
   const context = await browser.newContext({ viewport: null, recordVideo: { dir: OUT, size: FRAME } });
   t0 = Date.now();
@@ -279,7 +295,7 @@ async function main() {
   const consoleErrors = [];
   page.on('console', (m) => m.type() === 'error' && consoleErrors.push(m.text()));
 
-  // 1. Landing: the hero, then straight to PDF Chat through its feature card.
+  // 1. Landing: the hero, then straight to Documents through its tool card.
   await page.goto(BASE_URL, { waitUntil: 'load' });
   await settled(page);
   await ensureCursor(page);
@@ -287,25 +303,26 @@ async function main() {
   await shot(page, '01-landing.png');
   const clientId = await page.evaluate(() => localStorage.getItem('vx_client_id'));
   await glide(page, VIEWPORT.width * 0.5, VIEWPORT.height * 0.62, 900);
-  await clickAt(page, page.getByRole('link', { name: /PDF Chat \+ RAG/ }), 1000);
+  await clickAt(page, page.getByRole('link', { name: /^Documents/ }).first(), 1000);
 
-  // 2. PDF Chat: two documents at once, one question across both.
+  // 2. Documents: two files at once, one question across both, then how it was found.
   await page.waitForURL('**/workspace/pdf');
   await settled(page);
   await mark(page, 'pdf');
-  await upload(page, page.getByRole('button', { name: 'Upload PDF or DOCX files' }), DOCS);
+  await upload(page, page.getByRole('button', { name: 'Add PDF or Word files' }), DOCS);
   await mark(page, 'wait:upload');
-  await page.getByText('RAG active').waitFor({ timeout: 150_000 });
+  await page.getByPlaceholder('Ask about these files').waitFor({ timeout: 150_000 });
   await mark(page, 'wait-end:upload');
   await settled(page);
-  const box = page.getByPlaceholder('Ask about your document…');
+  const box = page.getByPlaceholder('Ask about these files');
   await clickAt(page, box, 900);
   await typeNaturally(page, PDF_QUESTION);
   await clickAt(page, page.getByRole('button', { name: 'Send message' }), 500);
   await mark(page, 'wait:pdf-answer');
-  await page.getByText('Sources', { exact: true }).waitFor({ timeout: 120_000 });
+  await page.getByRole('button', { name: /How this answer was found/ }).waitFor({ timeout: 120_000 });
   await page.waitForFunction(() => !document.querySelector('textarea')?.disabled, null, { timeout: 30_000 });
   await mark(page, 'wait-end:pdf-answer');
+  await clickAt(page, page.getByRole('button', { name: /How this answer was found/ }), 700);
   await glide(page, VIEWPORT.width * 0.85, VIEWPORT.height * 0.45, 700);
   await settled(page);
   await shot(page, '02-pdf-answer.png');
@@ -320,11 +337,11 @@ async function main() {
   await typeNaturally(page, CHAT_MESSAGE);
   await page.keyboard.press('Enter');
   await mark(page, 'wait:chat');
-  // The input is disabled from send until the answer has fully revealed.
+  // The input is disabled from send until the answer has finished streaming.
   await page.waitForFunction(() => document.querySelector('textarea')?.disabled, null, { timeout: 10_000 }).catch(() => {});
   await page.waitForFunction(() => !document.querySelector('textarea')?.disabled, null, { timeout: 120_000 });
   await mark(page, 'wait-end:chat');
-  await pause(1100); // the reveal (at most 1 s) plays out on camera
+  await pause(600);
   await mark(page, 'chat-read');
   // Read the answer: a slow sweep down its numbered list, so the frame never sits still.
   const answer = await page.locator('ol').last().boundingBox();
@@ -333,28 +350,28 @@ async function main() {
     await glide(page, answer.x + Math.min(answer.width, 520), answer.y + answer.height - 6, 2200);
   }
 
-  // 4. Image Query: a chart, one question.
-  await clickAt(page, page.getByRole('link', { name: 'Image Query' }), 900);
+  // 4. Images: a chart, one question.
+  await clickAt(page, page.getByRole('link', { name: 'Images', exact: true }), 900);
   await page.waitForURL('**/workspace/image');
   await settled(page);
   await mark(page, 'image');
-  await upload(page, page.getByRole('button', { name: 'Upload an image' }), CHART);
+  await upload(page, page.getByRole('button', { name: 'Add an image' }), CHART);
   await settled(page);
-  await clickAt(page, page.getByPlaceholder('Ask a specific question about the image (optional)'), 800);
+  await clickAt(page, page.getByLabel('Question about the image'), 800);
   await typeNaturally(page, IMAGE_QUESTION);
-  await clickAt(page, page.getByRole('button', { name: 'Analyse Image' }), 600);
+  await clickAt(page, page.getByRole('button', { name: 'Ask about this image' }), 600);
   await mark(page, 'wait:image-answer');
-  await page.getByText('VisionaryX Response').waitFor({ timeout: 120_000 });
-  await page.getByRole('button', { name: 'Analyse Image' }).waitFor({ timeout: 60_000 });
+  const imageAnswer = page.getByRole('region', { name: 'Answer' }).locator('article');
+  await imageAnswer.waitFor({ timeout: 120_000 });
   await mark(page, 'wait-end:image-answer');
-  await bringIntoView(page, page.getByText('VisionaryX Response'));
+  await bringIntoView(page, imageAnswer);
   await pause(400);
   await settled(page);
   await shot(page, '03-image-query.png');
   await hold(page, 'image-answer');
 
-  // 5. Text to Image: one prompt, one image.
-  await clickAt(page, page.getByRole('link', { name: 'Text to Image' }), 900);
+  // 5. Generate: one prompt, one image.
+  await clickAt(page, page.getByRole('link', { name: 'Generate', exact: true }), 900);
   await page.waitForURL('**/workspace/generate');
   await settled(page);
   await mark(page, 'generate');
