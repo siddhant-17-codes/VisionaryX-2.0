@@ -1,25 +1,9 @@
 import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { wakeServer } from "../api/health";
+import AnswerWalkthrough from "../components/landing/AnswerWalkthrough";
 import Footer from "../components/layout/Footer";
 import Navbar from "../components/layout/Navbar";
-
-// The example in the hero is the sample files' real answer. The bar lengths are
-// illustrative; in the workspace they come from the search itself.
-// "How an answer is made", told with what each step did for the sample question.
-// Real numbers from the sample files: 4 PDF pages + 5 Word sections = 9 passages.
-const STEPS = [
-  ["Split", "Text is cut into 1,000-character passages that overlap by 150, keeping page numbers and headings.",
-   "9 passages from 2 files"],
-  ["Index", "Each passage gets a Gemini embedding in a FAISS index, plus a keyword index of the same passages.",
-   "searchable by meaning and by exact words"],
-  ["Find", "Matches by meaning and by exact words are merged, so names and numbers are not missed.",
-   "up to 5 of the 9 kept for the question"],
-  ["Answer", "Gemini answers from those passages only and numbers each claim to the passage it used.",
-   "each sentence ends with its source, like [2]"],
-  ["Fall back", "If every model is out of quota, you still get the best-matching passages, cited.",
-   "never an empty error"],
-];
 
 const SAFEGUARDS = [
   ["It wakes while you read", "Opening any page starts the server. A question asked early is held and sent once it is ready."],
@@ -106,26 +90,16 @@ export default function Landing() {
         </section>
 
         <section ref={howRef} id="how" className="border-t border-rule bg-side scroll-mt-16" aria-labelledby="how-title">
-          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20 flex flex-wrap gap-x-14 gap-y-8">
-            <div className="flex-[0_1_340px]">
+          <div className="max-w-[1200px] mx-auto px-5 sm:px-8 py-16 sm:py-20">
+            <div className="max-w-[640px] mb-8 sm:mb-10">
               <h2 id="how-title" className="m-0 font-display text-[30px] sm:text-[32px] font-semibold tracking-[-0.02em] leading-[1.12]">How an answer is made</h2>
               <p className="m-0 mt-3.5 text-[16px] leading-relaxed text-muted">
-                The same five steps run for every question. On the right, what each one did for the sample question
-                about the cold-storage building. Open “How this answer was found” under any answer to see them for yours.
+                Follow the sample question through the five steps every question takes. Pick a step to see what it
+                did to the two sample files. Under any answer in the workspace, “How this answer was found” shows the
+                same for yours.
               </p>
             </div>
-            <ol className="flex-[1_1_560px] min-w-0 list-none m-0 p-0 border-t border-rule">
-              {STEPS.map(([name, text, example], i) => (
-                <li key={name} className="grid grid-cols-[2.25rem_1fr] sm:grid-cols-[2.25rem_minmax(0,1fr)_minmax(0,15rem)] gap-x-4 gap-y-1 py-4 border-b border-rule">
-                  <span className="font-display text-[20px] font-semibold text-brand leading-7">{i + 1}</span>
-                  <div>
-                    <h3 className="m-0 text-[16px] font-semibold leading-7">{name}</h3>
-                    <p className="m-0 mt-0.5 text-[15px] leading-normal text-muted">{text}</p>
-                  </div>
-                  <p className="col-start-2 sm:col-start-3 m-0 mt-1 sm:mt-0 sm:pt-1 text-[14px] leading-normal text-ink/80 italic font-serif">{example}</p>
-                </li>
-              ))}
-            </ol>
+            <AnswerWalkthrough />
           </div>
         </section>
 
