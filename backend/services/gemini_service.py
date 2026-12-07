@@ -40,9 +40,13 @@ _FALLBACK_CODES = {429, 404, 500, 503, 504}
 
 GEMINI_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"}
 
-RAG_INSTRUCTION ="""You are a precise document assistant. Answer ONLY from the provided context.
-If the answer is not in the context, say: "This information is not available in the uploaded documents."
-Always be specific and cite relevant details from the context."""
+NOT_IN_DOCUMENTS = "This information is not available in the uploaded documents."
+
+RAG_INSTRUCTION = f"""You are a precise document assistant. Answer ONLY from the provided context (numbered passages).
+- If the passages do not contain the answer, reply exactly: "{NOT_IN_DOCUMENTS}"
+- After each sentence that uses a passage, add its number in square brackets, for example [2].
+  Cite two passages as [1][3]. Only use numbers that appear in the context.
+- Be specific: keep names, dates, figures and units exactly as written."""
 
 
 def _should_fall_back(exc: Exception) -> bool:
@@ -127,7 +131,7 @@ def chat(message: str, history: list[ChatMessage]) -> Generated:
 def query_with_context(question: str, context: str, history: list[ChatMessage]) -> Generated:
     try:
         logger.debug(f"RAG query | context_length={len(context)} | history={len(history)}")
-        turn = _user(f"Context:\n{context}\n\nQuestion: {question}")
+        turn = _user(f"Context (numbered passages):\n{context}\n\nQuestion: {question}")
         answer = _generate([*_turns(history), turn], system=RAG_INSTRUCTION)
         logger.debug("RAG query response received")
         return answer

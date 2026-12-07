@@ -135,6 +135,7 @@ numpy==2.5.4
     # via
     #   faiss-cpu
     #   langchain-community
+    #   rank-bm25
 orjson==3.13.0 ; platform_python_implementation != 'PyPy'
     # via langsmith
 packaging==25.0
@@ -192,6 +193,8 @@ pyyaml==6.0.2
     #   langchain-community
     #   langchain-core
     #   uvicorn
+rank-bm25==0.2.2
+    # via -r requirements.in
 requests==2.31.0
     # via
     #   google-auth

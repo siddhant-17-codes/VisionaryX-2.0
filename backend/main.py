@@ -64,6 +64,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 
 @app.middleware("http")
@@ -86,7 +87,8 @@ async def visionaryx_error_handler(request: Request, exc: VisionaryXError):
     retry_after = getattr(exc, "retry_after", None)
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": exc.message, "type": type(exc).__name__},
+        content={"error": exc.message, "type": type(exc).__name__,
+                 **({"retry_after": retry_after} if retry_after else {})},
         headers={"Retry-After": str(retry_after)} if retry_after else None,
     )
 

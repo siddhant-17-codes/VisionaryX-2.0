@@ -197,6 +197,14 @@ def use_chain(monkeypatch, gemini):
 
 
 @pytest.fixture(autouse=True)
+def empty_index_cache():
+    from core.index_cache import cache
+    cache.clear()
+    yield
+    cache.clear()
+
+
+@pytest.fixture(autouse=True)
 def reset_rate_limits():
     from core.rate_limit import ALL_LIMITERS
     for limiter in ALL_LIMITERS:

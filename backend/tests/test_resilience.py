@@ -110,11 +110,16 @@ def test_embedding_quota_on_upload_is_a_429_not_a_bad_document(client, monkeypat
     assert res.json()["type"] == "LLMQuotaError"
 
 
-def test_embedding_quota_on_question_is_a_429(client, uploaded_pdf, monkeypatch):
+def test_embedding_quota_on_question_falls_back_to_keyword_search(client, uploaded_pdf, monkeypatch, gemini):
+    """Used to be a 429. The question is now searched by keywords alone and still answered."""
     from langchain_core.embeddings import DeterministicFakeEmbedding
     monkeypatch.setattr(DeterministicFakeEmbedding, "embed_query", _embedding_quota)
     res = client.post("/api/pdf/query", json={"session_id": uploaded_pdf.session_id, "question": "harvest"})
-    assert res.status_code == 429
+    assert res.status_code == 200
+    body = res.json()
+    assert body["retrieval"]["mode"] == "keywords"
+    assert body["answer"] == gemini.answer
+    assert all(p["match"] == "words" for p in body["retrieval"]["passages"])
 
 
 def test_image_generation_timeout_returns_504(client, hf):
