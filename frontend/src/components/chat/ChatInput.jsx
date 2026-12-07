@@ -1,61 +1,58 @@
-import { useState, useRef, useEffect } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { SendIcon } from "../icons/Icons";
 
-export default function ChatInput({ onSend, loading, placeholder = "Ask VisionaryX anything…" }) {
+/** The question box, shared by Chat and Documents. Enter sends, Shift+Enter adds a line.
+ *  `suggestions` show as chips above it until the first question is asked. */
+export default function ChatInput({ onSend, loading, placeholder = "Ask VisionaryX anything…",
+                                    label = "Your message", suggestions = [], hint = true }) {
   const [value, setValue] = useState("");
   const textareaRef = useRef(null);
+  const id = useId();
 
-  // Auto-expand textarea
   useEffect(() => {
     const ta = textareaRef.current;
     if (!ta) return;
     ta.style.height = "auto";
-    ta.style.height = Math.min(ta.scrollHeight, 160) + "px";
+    ta.style.height = Math.min(ta.scrollHeight, 180) + "px";
   }, [value]);
 
-  const handleSubmit = () => {
-    if (!value.trim() || loading) return;
-    onSend(value.trim());
+  const send = (text) => {
+    if (!text.trim() || loading) return;
+    onSend(text.trim());
     setValue("");
-    if (textareaRef.current) textareaRef.current.style.height = "auto";
-  };
-
-  const handleKeyDown = (e) => {
-    if (e.key === "Enter" && !e.shiftKey) {
-      e.preventDefault();
-      handleSubmit();
-    }
   };
 
   return (
-    <div className="px-4 py-3 border-t border-border flex-shrink-0">
-      <div className="flex items-end gap-2 bg-base border border-border
-                      rounded-xl px-4 py-2 focus-within:border-primary transition-colors">
-        <textarea
-          ref={textareaRef}
-          className="flex-1 bg-transparent border-none text-linen text-sm outline-none
-                     placeholder-dim font-sans resize-none leading-relaxed
-                     min-h-[28px] max-h-[160px] overflow-y-auto py-1"
-          placeholder={placeholder}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={handleKeyDown}
-          disabled={loading}
-          rows={1}
-          style={{ scrollbarWidth: "thin" }}
-        />
-        <button
-          onClick={handleSubmit}
-          disabled={loading || !value.trim()}
-          aria-label="Send message"
-          className="bg-primary text-linen border-none rounded-lg p-2 mb-0.5
-                     hover:bg-orange-500 active:scale-95 transition-all duration-150
-                     disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer flex-shrink-0"
-        >
-          <SendIcon size={14} color="#FCF5EF" />
-        </button>
+    <div className="px-4 sm:px-7 pt-3 pb-[max(16px,env(safe-area-inset-bottom))] border-t border-rule flex-shrink-0 bg-ground">
+      <div className="max-w-[880px] mx-auto">
+        {suggestions.length > 0 && (
+          <div className="flex gap-2 mb-2.5 overflow-x-auto pb-0.5" aria-label="Suggested questions">
+            {suggestions.map((q) => (
+              <button key={q} type="button" className="chip flex-shrink-0" disabled={loading} onClick={() => send(q)}>{q}</button>
+            ))}
+          </div>
+        )}
+        <label htmlFor={id} className="sr-only">{label}</label>
+        <div className="field flex items-end gap-2.5 pl-4 pr-2 py-2">
+          <textarea
+            id={id}
+            ref={textareaRef}
+            rows={1}
+            value={value}
+            placeholder={placeholder}
+            disabled={loading}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(value); } }}
+            className="flex-1 bg-transparent border-0 outline-none resize-none text-[16px] leading-[1.5] text-ink
+                       placeholder:text-dim py-1.5 max-h-[180px] disabled:opacity-60"
+          />
+          <button type="button" onClick={() => send(value)} disabled={loading || !value.trim()}
+                  aria-label="Send message" className="btn-primary px-3.5 py-2 text-[15px]">
+            <span className="hidden sm:inline">Ask</span><SendIcon size={15} />
+          </button>
+        </div>
+        {hint && <p className="m-0 mt-1.5 text-[12px] text-dim hidden sm:block">Enter to send · Shift + Enter for a new line</p>}
       </div>
-      <p className="text-[9px] text-dim mt-1 px-1">Enter to send · Shift+Enter for new line</p>
     </div>
   );
 }

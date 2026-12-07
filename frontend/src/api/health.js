@@ -17,6 +17,9 @@ function setStatus(next) {
   listeners.forEach((listener) => listener());
 }
 
+/** The last known state, for code outside React. */
+export const serverStatus = () => status;
+
 export function wakeServer() {
   if (status === "ready") return Promise.resolve();
   if (pending) return pending;

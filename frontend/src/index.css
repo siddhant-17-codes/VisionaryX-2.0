@@ -3,119 +3,63 @@
 @tailwind utilities;
 
 @layer base {
-  html { scroll-behavior: smooth; }
-
+  html { background: #0F1216; color-scheme: dark; }
   body {
-    background-color: #08060E;
-    color: #FCF5EF;
-    font-family: 'Inter', system-ui, sans-serif;
-    -webkit-font-smoothing: antialiased;
+    @apply bg-ground text-ink font-sans antialiased;
+    font-size: 15px;
+    line-height: 1.55;
+    text-rendering: optimizeLegibility;
   }
+  ::selection { background: rgba(255, 122, 61, 0.32); color: #fff; }
+  :focus-visible { outline: 2px solid #FF7A3D; outline-offset: 2px; border-radius: 4px; }
 
-  ::-webkit-scrollbar { width: 4px; height: 4px; }
+  * { scrollbar-width: thin; scrollbar-color: #2F3743 transparent; }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: #2F3743; border-radius: 8px; border: 2px solid transparent; background-clip: content-box; }
   ::-webkit-scrollbar-track { background: transparent; }
-  ::-webkit-scrollbar-thumb { background: #1C1628; border-radius: 2px; }
-  ::-webkit-scrollbar-thumb:hover { background: #2A2040; }
 
-  * { box-sizing: border-box; }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
+  }
 }
 
 @layer components {
   .btn-primary {
-    @apply bg-primary text-linen font-bold text-sm px-6 py-3 rounded-lg
-           hover:bg-orange-500 active:scale-95 transition-all duration-150
-           disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer border-none;
+    @apply inline-flex items-center justify-center gap-2 bg-brand text-ground font-semibold text-[15px]
+           px-4 py-2.5 rounded border-0 cursor-pointer transition-colors duration-150
+           hover:bg-brand-hover disabled:opacity-45 disabled:cursor-not-allowed;
   }
-
-  .btn-ghost {
-    @apply bg-transparent text-cyan border border-[#1C3A4A] font-medium text-sm
-           px-6 py-3 rounded-lg hover:bg-[#061418] active:scale-95
-           transition-all duration-150 cursor-pointer;
+  .btn-outline {
+    @apply inline-flex items-center justify-center gap-2 bg-transparent text-ink font-medium text-[15px]
+           px-4 py-2.5 rounded border border-edge cursor-pointer transition-colors duration-150
+           hover:bg-raised disabled:opacity-45 disabled:cursor-not-allowed;
   }
-
-  .btn-icon {
-    @apply bg-transparent border-none text-muted hover:text-linen
-           transition-colors duration-150 cursor-pointer p-1.5 rounded-md
-           hover:bg-surface;
+  .btn-quiet {
+    @apply inline-flex items-center gap-1.5 bg-transparent border-0 p-1 text-muted text-[13px]
+           cursor-pointer transition-colors duration-150 hover:text-ink;
   }
-
-  .card {
-    @apply bg-surface border border-border rounded-xl p-5;
+  .icon-btn {
+    @apply inline-flex items-center justify-center w-9 h-9 rounded border border-edge bg-transparent
+           text-ink cursor-pointer transition-colors duration-150 hover:bg-raised;
   }
-
-  .input-field {
-    @apply bg-base border border-border text-linen placeholder-dim
-           rounded-lg px-4 py-2.5 w-full text-sm outline-none
-           focus:border-primary transition-colors duration-150
-           font-sans;
+  .card { @apply bg-panel border border-rule rounded-xl; }
+  .field {
+    @apply bg-panel border border-edge rounded-lg text-ink placeholder:text-dim outline-none
+           transition-colors duration-150 focus-within:border-ink;
   }
-
-  .textarea-field {
-    @apply bg-base border border-border text-linen placeholder-dim
-           rounded-lg px-4 py-3 w-full text-sm outline-none resize-none
-           focus:border-primary transition-colors duration-150
-           font-sans;
+  .chip {
+    @apply inline-flex items-center gap-1.5 bg-transparent border border-line rounded-full px-3 py-1.5
+           text-[14px] text-muted cursor-pointer transition-colors duration-150 hover:border-edge hover:text-ink;
   }
-
-  .badge-blue {
-    @apply bg-[#061418] text-cyan border border-[#0A2A30]
-           text-[9px] font-bold px-2 py-0.5 rounded tracking-wider uppercase;
+  .file-tag {
+    @apply inline-flex items-center font-mono text-[12px] text-muted border border-line rounded-[5px] px-2 py-1;
   }
-
-  .badge-orange {
-    @apply bg-[#1E1008] text-primary border border-[#3A2010]
-           text-[9px] font-bold px-2 py-0.5 rounded tracking-wider uppercase;
+  .cite {
+    @apply inline-block font-mono text-[12px] leading-none text-brand bg-transparent border-0 cursor-pointer
+           px-1 py-0.5 mx-px rounded-[3px] align-super transition-colors duration-150 hover:bg-brand/15;
   }
-
-  .badge-amber {
-    @apply bg-[#1E1608] text-secondary border border-[#3A2A08]
-           text-[9px] font-bold px-2 py-0.5 rounded tracking-wider uppercase;
-  }
-
-  .msg-user {
-    @apply bg-primary text-linen rounded-2xl rounded-br-sm
-           px-4 py-2.5 text-sm leading-relaxed self-end max-w-[70%];
-  }
-
-  .msg-ai {
-    @apply bg-base border border-border text-muted rounded-2xl rounded-tl-sm
-           px-4 py-2.5 text-sm leading-7 max-w-[88%];
-  }
-
-  .sidebar-item {
-    @apply flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-[11px]
-           text-muted font-medium cursor-pointer transition-all duration-150
-           hover:bg-surface hover:text-linen;
-  }
-
-  .sidebar-item-active {
-    @apply bg-border text-linen;
-  }
-
-  .section-eyebrow {
-    @apply text-[10px] font-bold tracking-[0.12em] uppercase text-hint;
-  }
-
-  .section-title {
-    @apply text-2xl font-extrabold text-linen tracking-tight;
-  }
-
-  .section-sub {
-    @apply text-xs text-hint mt-1;
-  }
-}
-
-@layer utilities {
-  .glow-orange {
-    background: radial-gradient(ellipse, rgba(254,114,53,0.13) 0%, transparent 70%);
-  }
-  .glow-blue {
-    background: radial-gradient(ellipse, rgba(0,195,255,0.06) 0%, transparent 70%);
-  }
-  .text-gradient {
-    background: linear-gradient(90deg, #FE7235, #FEA735);
-    -webkit-background-clip: text;
-    -webkit-text-fill-color: transparent;
-    background-clip: text;
-  }
+  .cite-active { @apply bg-brand/20; }
+  .wordmark { @apply font-display font-bold tracking-[-0.02em] text-ink; }
+  .caption { @apply text-[13px] text-dim; }
+  .mono-caption { @apply font-mono text-[12px] text-dim; }
 }
