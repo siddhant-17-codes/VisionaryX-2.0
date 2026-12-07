@@ -1,5 +1,5 @@
 // The landing page claims only what the code does.
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
 import { describe, expect, it, vi } from "vitest";
 import Landing from "./Landing";
@@ -23,10 +23,26 @@ describe("landing page", () => {
     expect(text).not.toMatch(/semantic chunking|production-grade|structured/i);
   });
 
-  it("shows a model chain, not one fixed model", () => {
+  it("shows an answer next to the sample passage it cites", () => {
     page();
-    expect(screen.getByText("gemini-2.5-flash · answered")).toBeInTheDocument();
-    expect(screen.getByText("3.5-flash-lite · standby")).toBeInTheDocument();
+    const figure = screen.getByRole("figure", { name: "An answer and the page it cites" });
+    expect(figure).toHaveTextContent("lumen_ridge_cold_storage_plan.docx");
+    // The figure quotes the sample file word for word.
+    expect(figure).toHaveTextContent(
+      "The approved budget is 600,000 credits: 410,000 for the building, 150,000 for the cooling system and 40,000 contingency.",
+    );
+    expect(figure).toHaveTextContent("It is due to open on 1 September 2026");
+  });
+
+  it("walks the sample question through the steps", () => {
+    page();
+    const answer = screen.getByRole("tab", { name: /Answer/ });
+    expect(answer).toHaveAttribute("aria-selected", "false");
+    fireEvent.click(answer);
+    expect(answer).toHaveAttribute("aria-selected", "true");
+    expect(document.body.textContent).toContain("The answer cites 3 of the 4 passages it read.");
+    fireEvent.click(screen.getByRole("tab", { name: /Fall back/ }));
+    expect(document.body.textContent).toContain("The free daily AI limit is used up.");
   });
 
   it("sends both calls to action to Documents", () => {
