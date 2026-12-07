@@ -16,7 +16,7 @@ router = APIRouter(prefix="/api", tags=["system"])
 logger = setup_logger("visionaryx.status")
 
 DATABASE_CHECK_TTL = 60  # seconds: visitors share one check, and Supabase still sees regular use
-_db_checked_at = 0.0
+_db_checked_at: float | None = None  # None: never checked
 _db_ok = True
 _db_lock = threading.Lock()
 
@@ -41,7 +41,7 @@ class StatusResponse(BaseModel):
 def _database_ok() -> bool:
     global _db_checked_at, _db_ok
     with _db_lock:
-        if time.monotonic() - _db_checked_at < DATABASE_CHECK_TTL:
+        if _db_checked_at is not None and time.monotonic() - _db_checked_at < DATABASE_CHECK_TTL:
             return _db_ok
         try:
             ping_database()
@@ -56,7 +56,7 @@ def _database_ok() -> bool:
 def reset_status_cache() -> None:
     """Tests only."""
     global _db_checked_at
-    _db_checked_at = 0.0
+    _db_checked_at = None
 
 
 @router.get("/status", response_model=StatusResponse)

@@ -84,3 +84,14 @@ def test_overload_alone_does_not_count_as_limited(client, use_chain):
     use_chain(primary)
     client.post("/api/chat", json={"message": "hi"})
     assert client.get("/api/status").json()["ai"]["state"] == "ok"
+
+
+def test_first_status_check_queries_the_database_even_right_after_boot(client, monkeypatch):
+    """The monotonic clock can be under a minute on a freshly booted machine; the first
+    check must still run instead of reusing a result that was never fetched."""
+    import routers.status
+    calls = []
+    monkeypatch.setattr(routers.status.time, "monotonic", lambda: 5.0)
+    monkeypatch.setattr(routers.status, "ping_database", lambda: calls.append(1))
+    client.get("/api/status")
+    assert calls == [1]
