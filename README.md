@@ -21,10 +21,12 @@ Word file, General Chat, Image Query and Text to Image:
 
 https://github.com/user-attachments/assets/c9dcaeee-b7f1-4961-b965-6b8ca4d2f264
 
-**At a glance:** four AI features in one workspace · retrieval-augmented answers with
-file, page and section citations · runs entirely on free tiers (Vercel, Render, Supabase,
-Gemini, Cloudflare Workers AI) · 135 backend and 56 frontend tests, all passing
-(2026-10-31).
+**At a glance:** four AI features in one workspace · hybrid retrieval (FAISS meaning
+search + BM25 keyword search, merged with reciprocal rank fusion) · answers that cite
+numbered sources inline and show how they were found · streamed answers · keeps working
+when a free service is asleep or out of quota · runs entirely on free tiers (Vercel,
+Render, Supabase, Gemini, Cloudflare Workers AI) · 176 backend and 84 frontend tests, all
+passing (2026-12-07).
 
 **Contents:** [Problem](#the-problem) · [What it does](#what-it-does) ·
 [Architecture](#architecture) · [Stack](#tech-stack) ·
@@ -57,13 +59,15 @@ What the revival involved is under [Engineering decisions](#engineering-decision
 
 | Feature | What you do | What you get |
 |---|---|---|
-| **PDF Chat (RAG)** | Upload up to five PDF or DOCX files at once and ask a question | An answer drawn only from your files, with numbered source cards naming the file and the page or section; three suggested questions after each upload |
-| **General Chat** | Talk to the model | A multi-turn conversation that keeps its context, saved in your history |
-| **Image Query** | Upload an image (a chart, a photo, a screenshot) and ask about it | Gemini's answer about that image |
-| **Text to Image** | Describe a picture | A FLUX.1 [schnell] image you can download |
+| **Documents (RAG)** | Upload up to five PDF or DOCX files at once, or open the sample files in one click, and ask a question | A streamed answer drawn only from your files, with inline [n] citations you can click to read the passage, and a "How this answer was found" panel showing every passage read, how it matched and which model wrote the answer |
+| **Chat** | Talk to the model | A streamed multi-turn conversation that keeps its context, saved in your history |
+| **Images** | Upload an image (a chart, a photo, a screenshot) and ask about it | Gemini's answer about that image |
+| **Generate** | Describe a picture | A FLUX.1 [schnell] image you can download |
 
 Every answer says which model actually wrote it ("Answered by gemini-2.5-flash"), because
-when the main model's free quota runs out a lighter one takes over.
+when the main model's free quota runs out a lighter one takes over. When a free service is
+asleep or out of quota, the page says what happened, what still works and when it will be
+back, in the visitor's own time zone.
 
 ![PDF Chat: one question across a PDF and a Word file, answered with four citations](docs/assets/pdf-answer.png)
 
@@ -169,10 +173,14 @@ flowchart TB
 
     subgraph Ask["Each question"]
         direction LR
-        Q["Question"] --> QE["Embed it, search<br/>the saved index"] --> S["Top 5 chunks<br/>by distance"]
-        S --> T["Keep those within<br/>1.4x of the best"]
-        T --> A["Gemini answers from<br/>those chunks only"]
-        T --> R["Citations: file,<br/>page or section,<br/>excerpt"]
+        Q["Question"] --> QE["FAISS: 8 nearest<br/>by meaning"]
+        Q --> KW["BM25: 8 best<br/>by exact words"]
+        QE --> F["Merge ranks (RRF),<br/>keep top 5"]
+        KW --> F
+        F --> T["Keep: within 1.4x of the<br/>best distance, or a top-2<br/>keyword match"]
+        T --> N["Number sources<br/>[1] [2] by file,<br/>page, section"]
+        N --> A["Gemini answers from<br/>those sources only,<br/>citing [n]"]
+        N --> P["No model left?<br/>Return the passages"]
     end
 
     Upload ~~~ Ask
@@ -189,16 +197,18 @@ sequenceDiagram
     participant DB as Supabase
     participant G as Gemini
 
-    B->>R: question + X-Client-Id
+    B->>R: question + X-Client-Id (POST /api/pdf/query/stream)
     R->>R: rate limit, owner = SHA-256(id), 404 if the chat is not yours
-    R->>S: query_documents
-    S->>DB: load this owner's FAISS index (JSON)
-    S->>G: embed the question (RETRIEVAL_QUERY)
-    S->>S: 5 nearest chunks, keep distance ≤ min(1.4 × best, 2.0)
-    S->>S: one citation per (file, page, section)
-    S->>G: system instruction + history + kept chunks + question
-    G-->>S: answer + the model that wrote it
-    S-->>B: answer, citations, "Answered by …"
+    R->>S: prepare_query
+    S->>S: index from memory cache, else load this owner's index from Supabase
+    S->>G: embed the question (RETRIEVAL_QUERY); on quota or timeout, skip
+    S->>S: FAISS top 8 + BM25 top 8, merged by reciprocal rank fusion, top 5
+    S->>S: keep, then number one source per (file, page, section)
+    S-->>B: event: retrieval (every passage read, how it matched)
+    S->>G: system instruction + history + numbered sources + question
+    G-->>B: event: model, then delta events as the text is written
+    S->>S: which [n] the answer actually cited
+    S-->>B: event: done (answer, citations, cited flags, saved)
 ```
 
 1. **Extraction keeps the location.** A PDF is read page by page, with fallbacks for
@@ -206,15 +216,24 @@ sequenceDiagram
    it falls under, and tables are read in order, one row per line. A scanned PDF with no
    text layer is refused with a clear message rather than indexed empty.
 2. **Chunks never cross a page or a section,** so each one has an exact location.
-3. **Retrieval adapts to the question.** The five nearest chunks are fetched, and only
-   those within 1.4× of the best distance are kept, so one strong match is not diluted by
-   weaker ones. If even the best is too far (above 2.0), the top two are used anyway.
-4. **The model is told to stay inside the context.** A system instruction says to answer
-   only from the context, and to say "This information is not available in the uploaded
-   documents" otherwise.
-5. **Citations come from retrieval, not from the model.** They are built from the chunks
-   that were sent, before the model answers, so a citation card can never point to a
-   passage that does not exist.
+3. **Two searches, one ranking.** FAISS finds passages that mean the same thing; BM25
+   finds passages that use the same words, which is where embeddings are weakest (names,
+   codes, figures like "600,000"). Reciprocal rank fusion merges the two by rank, so their
+   incompatible scores are never compared. If the question can't be embedded (quota,
+   timeout), search continues on keywords alone instead of failing.
+4. **Retrieval adapts to the question.** A passage is kept if it is within 1.4× of the best
+   distance, or if it is one of the top two keyword matches. If nothing passes, the top
+   two are used anyway.
+5. **Sources are numbered and the model cites them.** Kept passages are grouped into one
+   source per (file, page, section) and numbered. The model must put [n] after each
+   sentence that uses a source; the response marks which sources were actually cited, so
+   the UI can show exactly those.
+6. **Citations can't point to a passage that doesn't exist.** The numbered sources are
+   built from retrieval before the model is called; a number the model invents is
+   ignored.
+7. **No model left is not an error.** If every model in the chain is out of quota, search
+   still worked, so the best passages are returned with their citations and the time
+   written answers are expected back.
 
 **Key numbers**, all from the code:
 
@@ -223,11 +242,13 @@ sequenceDiagram
 | Chunk size and overlap | 1,000 and 150 characters |
 | Embedding model and size | `gemini-embedding-001`, 3,072 dimensions, unit-length vectors |
 | Index | `faiss.IndexFlatL2`: exact search, squared Euclidean distance |
-| Chunks fetched per question | 5 |
-| Kept if distance ≤ | min(1.4 × best distance, 2.0) |
-| History sent with a question | last 40 messages |
-| Upload limits | 5 files, 10 MB each |
-| Citation excerpt | first 200 characters of the chunk |
+| Candidates per search | 8 by meaning (FAISS) and 8 by words (BM25) |
+| Fusion | reciprocal rank fusion, k = 60; top 5 passages go on |
+| Kept if | distance ≤ min(1.4 × best distance, 2.0), or a top-2 keyword match |
+| History sent with a question | last 40 messages; a short follow-up is searched together with the previous question |
+| Upload limits | 5 files, 10 MB each; unreadable files are skipped with a reason |
+| Citation text | the full passage(s) for that file, page or section |
+| Index cache | 12 most recently used indexes kept in server memory |
 
 The full walk-through, with a worked example on real distances and a glossary, is in
 **[docs/RAG_DEEP_DIVE.md](docs/RAG_DEEP_DIVE.md)**.
@@ -507,11 +528,12 @@ with the backend on Render. Everything runs on free tiers, which sets its limits
 
 - **Cold start.** Render stops the free backend after 15 minutes without traffic; the
   first request then takes about a minute
-  ([Render's FAQ](https://render.com/docs/faq)). The page says the server is waking up
-  (after 3 s) instead of looking broken.
+  ([Render's FAQ](https://render.com/docs/faq)). Opening any page starts waking it; a
+  question asked meanwhile is held and sent once the server answers.
 - **Daily model quota.** About 20 answers a day come from `gemini-2.5-flash`; after that,
-  lite models answer, and the UI shows which one. When every model's quota is used up, the
-  app says so until it resets (midnight Pacific time).
+  lite models answer, and the UI shows which one. When every model's quota is used up,
+  document questions still return the best passages, and the page shows when written
+  answers are back (midnight Pacific time, in the visitor's own time zone).
 - **Images.** About 170 a day are shared by every visitor, at most 20 per visitor. When
   the allowance is used up, Text to Image shows when it will be back (00:00 UTC). Images
   are 512×512.
@@ -524,18 +546,23 @@ with the backend on Render. Everything runs on free tiers, which sets its limits
 - **Scanned PDFs** without a text layer are not supported (there is no OCR).
 - **Rate limits are in memory,** which is right for one Render instance; they reset when it
   restarts.
-- **The keep-alive needs repository activity.** GitHub disables scheduled workflows after
-  60 days without activity in the repository. If that happens, re-enable *Keep Supabase
-  alive* in the Actions tab (or run it by hand), or Supabase will pause the database again
-  after a week without traffic.
+- **The keep-alive needs repository activity.** It runs daily and opens a GitHub issue if
+  it fails (the database paused once in November 2026 when an every-3-days ping went
+  unnoticed). GitHub disables scheduled workflows after 60 days without activity in the
+  repository; if that happens, re-enable *Keep Supabase alive* in the Actions tab.
+- **Database outages are survivable.** Answers are returned even when they can't be
+  saved (the page says "Not saving this chat"), and follow-up questions use the index
+  cached in memory.
 
 ## Roadmap
 
-1. **Stream answers** as they are generated, instead of revealing them after they arrive.
-2. **Data retention:** expire conversations and indexes after a set time, and say so on
+1. **Retrieval evaluation:** a labelled question set scored with recall@k and MRR on every
+   change, to tune the fusion and the keep rule with numbers instead of judgement.
+2. **Reranking** the fused candidates with a cross-encoder.
+3. **Data retention:** expire conversations and indexes after a set time, and say so on
    the page.
-3. **OCR for scanned PDFs.**
-4. **Optional sign-in** to see the same history on several devices, keeping anonymous use
+4. **OCR for scanned PDFs.**
+5. **Optional sign-in** to see the same history on several devices, keeping anonymous use
    as the default.
 
 ## Documentation

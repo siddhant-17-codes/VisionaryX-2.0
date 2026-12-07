@@ -8,6 +8,7 @@ Start with the [project README](../README.md) for what VisionaryX does and how t
 | [ARCHITECTURE.md](ARCHITECTURE.md) | What runs where, the request lifecycle of each feature, the deployment, and the security model |
 | [releases/v2.0.0.md](releases/v2.0.0.md) | Release notes for 2.0.0, the October 2026 revival |
 | [releases/v2.0.1.md](releases/v2.0.1.md) | Notes for 2.0.1: accuracy fixes, single-encoding index storage, dependency updates |
+| [releases/v2.1.0.md](releases/v2.1.0.md) | Notes for 2.1.0: hybrid retrieval, numbered citations, streaming, free-hosting resilience, the redesign |
 | [../SECURITY.md](../SECURITY.md) | Reporting a vulnerability, how secrets are handled, and what data is stored |
 | [../CONTRIBUTING.md](../CONTRIBUTING.md) | Setup, tests, branch and commit style, CI |
 | [../scripts/demo/README.md](../scripts/demo/README.md) | How the demo video and screenshots are recorded and cut |

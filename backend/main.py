@@ -27,7 +27,7 @@ logger.info(f"CORS allowed origins: {settings.origins_list}")
 app = FastAPI(
     title="VisionaryX 2.0 API",
     description="Intelligent document querying, image analysis, and AI generation platform.",
-    version="2.0.1",
+    version="2.1.0",
 )
 
 
@@ -114,7 +114,7 @@ app.include_router(status_router)
 
 @app.get("/health", tags=["system"])
 async def health():
-    return {"status": "ok", "version": "2.0.1"}
+    return {"status": "ok", "version": "2.1.0"}
 
 
 # Plain def so FastAPI runs the blocking query in its threadpool. The keep-alive

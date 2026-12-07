@@ -296,37 +296,70 @@ the closest chunk points away from the question. In that case nothing passes, an
 | 4 | 0.6399 | kept | PDF, page 4 |
 | 5 | 0.6780 | dropped | DOCX, section *Contacts* |
 
+### Hybrid search: meaning and exact words (since 2.1)
+
+The distances above are the **meaning** half of retrieval. Since 2.1, a second search runs
+on the same passages: **BM25**, a keyword-ranking formula that scores a passage by how
+often the question's words appear in it, weighted by how rare those words are across the
+passages (`backend/core/keyword_index.py`). Tokens are lower-cased words and figures, with
+thousands separators removed so "600,000" matches "600000", and common filler words
+dropped.
+
+The two searches each return their 8 best candidates, and `backend/services/retrieval.py`
+merges them with **reciprocal rank fusion** (RRF): each passage scores
+`1 / (60 + rank)` in each list it appears in, and the scores are added. RRF uses only
+ranks, so an L2 distance and a BM25 score never have to be put on one scale. The top 5 by
+fused score go on, labelled `both`, `meaning` or `words` by which searches found them.
+
+**What is kept.** A passage passes if it is within the adaptive threshold above *or* is
+one of the top two keyword matches. The second rule is the point of hybrid search: an
+exact term such as an invoice number can be far away in meaning-space and still be the
+passage the question is about.
+
+**When the question can't be embedded** (the embedding quota is used up, a timeout, the
+model is down), the meaning search is skipped and retrieval runs on keywords alone. The
+answer is still produced, and the trace says the search was "by exact words only".
+
+The worked example in [section 9](#9-worked-example) predates hybrid search; its distances
+and threshold are still exactly what the meaning half computes.
+
 ---
 
 ## 6. Prompt assembly
 
 `query_with_context` in `backend/services/gemini_service.py`.
 
-**Order and labels.** The kept chunks go into the context in retrieval order, nearest
-first. They are **not numbered**; they are joined with a separator line:
+**Order and labels.** Since 2.1 the kept passages are grouped into **sources**, one per
+(file, page, section), numbered in rank order, and each is labelled with where it comes
+from:
 
 ```text
-<chunk 1 text>
+[1] (lumen_ridge_cold_storage_plan.docx, section: Schedule)
+<passage text>
 
----
-
-<chunk 2 text>
+[2] (lumen_ridge_annual_report_2025.pdf, page 4)
+<passage text>
 ```
 
-Each chunk starts with its own first line, which for a DOCX section is the heading (for
-example `Schedule`), so the model sees section names even though they are not added as
-labels. The citation cards in the UI are numbered in the same order.
+The same numbers are used by the model, the citations in the response and the UI, so a
+[2] in the answer opens source 2.
 
 **The system instruction** (`RAG_INSTRUCTION`), sent as Gemini's `system_instruction`
 rather than as part of the user's message:
 
 ```text
-You are a precise document assistant. Answer ONLY from the provided context.
-If the answer is not in the context, say: "This information is not available in the uploaded documents."
-Always be specific and cite relevant details from the context.
+You are a precise document assistant. Answer ONLY from the provided context (numbered passages).
+- If the passages do not contain the answer, reply exactly: "This information is not available in the uploaded documents."
+- After each sentence that uses a passage, add its number in square brackets, for example [2].
+  Cite two passages as [1][3]. Only use numbers that appear in the context.
+- Be specific: keep names, dates, figures and units exactly as written.
 ```
 
-**The final user turn** is `Context:\n{context}\n\nQuestion: {question}`.
+**The final user turn** is `Context (numbered passages):\n{context}\n\nQuestion: {question}`.
+
+**Short follow-ups** ("and the cost?") embed poorly on their own, so a question of six
+words or fewer is searched together with the previous question. The model still receives
+the question exactly as asked.
 
 **Conversation history.** The browser sends the earlier questions and answers of this PDF
 chat (`frontend/src/hooks/usePDF.js`). The backend keeps the last 40 messages
@@ -358,11 +391,25 @@ records which one answered, and the UI shows it.
 | `source` | the file name |
 | `page` | PDF page number, or 0 for DOCX |
 | `section` | DOCX heading, or `None` |
-| `chunk` | the first 200 characters of the chunk, followed by `...` |
+| `chunk` | the full text of the source's passage(s) |
+| `number` | the [n] the model was given and the answer uses |
+| `cited` | whether the answer actually wrote that [n] |
+| `match`, `strength` | found by meaning, words or both; 0–1 from the fused rank (the trace bars) |
 
-**Deduplication.** One card per distinct `(source, page, section)`: two chunks from the
-same page produce one card. Without the file name, "page 1" would be ambiguous when several
-documents are uploaded.
+**Deduplication.** One source per distinct `(source, page, section)`: two chunks from the
+same page become one numbered source. Without the file name, "page 1" would be ambiguous
+when several documents are uploaded.
+
+**Which sources were cited.** After the answer is written, the `[n]` markers are read from
+it (`cited_numbers` in `rag_service.py`). Numbers that were never given to the model are
+ignored. If the model wrote no markers at all, every source it was given counts as
+possibly used; if it answered "not available", none does. This closes the first limit
+below for most answers: the UI shows the sources the answer referred to, and the trace
+still lists every passage that was read.
+
+**Passages only.** If every model in the chain is out of quota, the numbered sources are
+returned on their own (`kind: "passages"`) with the time written answers are expected
+back, instead of an error.
 
 **Why the cards cannot be hallucinated.** They are built from the chunks the code sent to
 the model, before the model is called, and never parsed out of the model's text. A card
@@ -506,15 +553,11 @@ model.
 
 What VisionaryX does not do, and what larger systems typically add:
 
-- **Reranking.** The five nearest chunks are taken by vector distance alone. Production
+- **Reranking.** Hybrid search (added in 2.1) merges two rankings, but no model reads the
+  question and the passage together. Production
   systems often fetch more candidates (say 50) and reorder them with a cross-encoder, a
   model that reads the question and each passage together and scores relevance more
   accurately than comparing two separately made vectors.
-- **Hybrid search (BM25 + vectors).** Vector search is good at meaning but can miss exact
-  terms: part numbers, names, rare words. BM25 is a keyword-ranking formula that scores
-  documents by how often the question's words appear, weighted by how rare they are.
-  Hybrid systems run both and merge the rankings (for example with reciprocal rank
-  fusion).
 - **OCR.** Scanned PDFs are refused. Optical character recognition would turn page images
   into text before chunking.
 - **Evaluation sets.** There is no automated measure of retrieval quality yet. The usual
@@ -524,8 +567,6 @@ What VisionaryX does not do, and what larger systems typically add:
   checks of faithfulness to the context. A fixed set run on every change shows whether a
   new chunk size, threshold or model helps or hurts. The worked example above is one such
   case, checked by hand.
-- **Streaming.** Answers arrive whole and are then revealed in about a second. Streaming
-  would show the first words while the model is still writing.
 - **Large-scale ANN indexes.** With one large shared collection instead of small per-chat
   indexes, an approximate index (IVF, HNSW) or a vector database would replace the flat
   index, and storing vectors in a binary or `pgvector` column would avoid the base64

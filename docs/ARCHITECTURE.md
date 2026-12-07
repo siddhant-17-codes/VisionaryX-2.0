@@ -74,24 +74,45 @@ sequenceDiagram
     Note over B: Opening Chat creates nothing
     B->>A: POST /api/sessions {mode: chat} (first message only)
     A->>DB: insert session, owner_id = SHA-256(X-Client-Id)
-    B->>A: POST /api/chat {message, history, chat_session_id}
-    A->>A: gemini_limit (20/min/IP), owner_id, owned_session → 404 if not yours
-    A->>G: chat(): history as user/model turns + message, model chain
-    G-->>A: reply + the model that answered
-    A->>DB: append_turn (one write: messages, title, updated_at)
-    A-->>B: {reply, model}
-    Note over B: Reveals the reply in about a second, shows "Answered by …"
+    B->>A: POST /api/chat/stream {message, history, chat_session_id}
+    A->>A: gemini_limit (20/min/IP), owner_id, lookup_session → 404 if not yours
+    A->>G: stream_chat(): history as user/model turns + message, model chain
+    A-->>B: event: model (fallback is possible only before the first text)
+    G-->>B: event: delta … (text as it is written)
+    A->>DB: append_turn, best-effort: a failed save never loses the answer
+    A-->>B: event: done {reply, model, saved}
+    Note over B: Shows "Answered by …"; "Not saving this chat" if saved is false
 ```
+
+`POST /api/chat` (no stream) returns the same JSON in one response.
 
 ### PDF Chat
 
 Upload: `POST /api/sessions {mode: pdf}`, then `POST /api/pdf/upload` (multipart, up to 5
 files of 10 MB, `.pdf` or `.docx`, 5 uploads a minute per IP). The backend extracts and
-chunks each file once, embeds the chunks, saves the FAISS index to `faiss_indexes` under
-the caller's `owner_id`, asks a lite model for three suggested questions, and links the
-index to the chat row. Question: `POST /api/pdf/query`, which loads the caller's index,
-retrieves, filters, answers and appends the turn to the chat. Both are drawn step by step
-in [RAG_DEEP_DIVE.md](RAG_DEEP_DIVE.md#1-overview).
+chunks each readable file once (unreadable ones are skipped and reported with a reason),
+embeds the chunks, keeps the index in an in-memory LRU cache and saves it to
+`faiss_indexes` under the caller's `owner_id`, asks a lite model for three suggested
+questions, and links the index to the chat row. If the save fails, the response says
+`saved: false` and the files still work while the server runs.
+
+Samples: `POST /api/pdf/sample` gives the caller their own copy of an index of the two
+fictional Lumen Ridge files, built once for everyone, with fixed starter questions. It
+costs no embedding or chat quota.
+
+Question: `POST /api/pdf/query/stream` (or `/api/pdf/query` without streaming). It takes
+the index from the cache or Supabase, runs hybrid retrieval (FAISS + BM25, merged by
+reciprocal rank fusion), numbers the sources, streams the trace, the model's name and the
+text, then a final event with the citations and which of them the answer cited. When
+every model is out of quota it returns the passages instead (`kind: "passages"`). Both
+flows are drawn step by step in [RAG_DEEP_DIVE.md](RAG_DEEP_DIVE.md#1-overview).
+
+### Service status
+
+`GET /api/status` reports the server, saved history (the database is checked at most once
+a minute, shared by every visitor), AI answers (limited after every model hit its quota,
+cleared by the next success) and image generation. The footer and the workspace sidebar
+poll it every minute while the tab is visible.
 
 ### Image Query
 
