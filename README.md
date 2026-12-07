@@ -14,10 +14,14 @@ Built by **Siddhant Thakur** · [GitHub](https://github.com/siddhant-17-codes) �
 
 **Live:** [visionaryx-dusky.vercel.app](https://visionaryx-dusky.vercel.app)
 
-![VisionaryX: a question across a PDF and a Word file, answered with four citations](docs/assets/visionaryx-demo.gif)
+![VisionaryX landing page: a page of the sample Word file with "600,000 credits" marked, next to the answer that cites it](docs/assets/landing.png)
 
-The full 79-second walkthrough, recorded on the live site: PDF Chat across a PDF and a
-Word file, General Chat, Image Query and Text to Image:
+![VisionaryX Documents: the two sample files open, a question across both is answered with three citations, a citation opens its passage beside the answer, and "How this answer was found" lists the passages read](docs/assets/visionaryx-demo.gif)
+
+The full 82-second walkthrough, recorded on the live site with real model answers: the
+landing page, then Documents with the two sample files (a question, its three cited
+sources, a citation opened beside the answer, and how the answer was found), then Chat,
+Images and Generate:
 
 https://github.com/user-attachments/assets/c9dcaeee-b7f1-4961-b965-6b8ca4d2f264
 
@@ -25,7 +29,7 @@ https://github.com/user-attachments/assets/c9dcaeee-b7f1-4961-b965-6b8ca4d2f264
 search + BM25 keyword search, merged with reciprocal rank fusion) · answers that cite
 numbered sources inline and show how they were found · streamed answers · keeps working
 when a free service is asleep or out of quota · runs entirely on free tiers (Vercel,
-Render, Supabase, Gemini, Cloudflare Workers AI) · 176 backend and 84 frontend tests, all
+Render, Supabase, Gemini, Cloudflare Workers AI) · 178 backend and 88 frontend tests, all
 passing (2026-12-07).
 
 **Contents:** [Problem](#the-problem) · [What it does](#what-it-does) ·
@@ -69,11 +73,11 @@ when the main model's free quota runs out a lighter one takes over. When a free 
 asleep or out of quota, the page says what happened, what still works and when it will be
 back, in the visitor's own time zone.
 
-![PDF Chat: one question across a PDF and a Word file, answered with four citations](docs/assets/pdf-answer.png)
+![Documents: one question across the sample PDF and Word file, answered with three citations; the third source is open beside the answer and "How this answer was found" lists the passages read](docs/assets/pdf-answer.png)
 
-| Image Query | Text to Image |
+| Images | Generate |
 |---|---|
-| ![Image Query: the harvest chart and Gemini's answer about it](docs/assets/image-query.png) | ![Text to Image: a generated watercolour of an orchard](docs/assets/text-to-image.png) |
+| ![Images: the sample harvest chart and the answer to which year had the biggest harvest, and by how much](docs/assets/image-query.png) | ![Generate: a watercolour of an apple orchard at sunrise with a small wooden cold-storage barn](docs/assets/text-to-image.png) |
 
 ## Architecture
 
