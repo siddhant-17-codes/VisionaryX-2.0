@@ -125,6 +125,8 @@ def delete_session(session_id: str, owner_id: str) -> bool:
     _get_client().table(TABLE).delete().eq("id", session_id).eq("owner_id", owner_id).execute()
     # The FAISS index is keyed by the PDF session id stored on the chat row, not the chat id.
     if session.session_id:
+        from core.index_cache import cache
+        cache.discard_index(session.session_id)
         _get_client().table("faiss_indexes").delete().eq(
             "session_id", session.session_id
         ).eq("owner_id", owner_id).execute()

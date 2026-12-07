@@ -25,7 +25,7 @@ export default function App() {
                 <Route path="pdf"      element={<PDFChat />} />
                 <Route path="image"    element={<ImageQuery />} />
                 <Route path="generate" element={<TextToImage />} />
-                <Route path=""         element={<Navigate to="chat" replace />} />
+                <Route path=""         element={<Navigate to="pdf" replace />} />
               </Routes>
             </Layout>
           }

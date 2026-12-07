@@ -1,4 +1,7 @@
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 
 import httpx
 from google.genai import errors as genai_errors
@@ -29,6 +32,9 @@ class _Model:
     def generate_content(self, contents, config: types.GenerateContentConfig | None = None):
         return get_client().models.generate_content(model=self.name, contents=contents, config=config)
 
+    def generate_content_stream(self, contents, config: types.GenerateContentConfig | None = None):
+        return get_client().models.generate_content_stream(model=self.name, contents=contents, config=config)
+
 
 _chain = [(name, _Model(name)) for name in settings.gemini_model_list]
 # Suggested questions are a nice-to-have, so they use lite models only and never spend
@@ -40,9 +46,13 @@ _FALLBACK_CODES = {429, 404, 500, 503, 504}
 
 GEMINI_IMAGE_TYPES = {"image/png", "image/jpeg", "image/webp", "image/heic", "image/heif"}
 
-RAG_INSTRUCTION ="""You are a precise document assistant. Answer ONLY from the provided context.
-If the answer is not in the context, say: "This information is not available in the uploaded documents."
-Always be specific and cite relevant details from the context."""
+NOT_IN_DOCUMENTS = "This information is not available in the uploaded documents."
+
+RAG_INSTRUCTION = f"""You are a precise document assistant. Answer ONLY from the provided context (numbered passages).
+- If the passages do not contain the answer, reply exactly: "{NOT_IN_DOCUMENTS}"
+- After each sentence that uses a passage, add its number in square brackets, for example [2].
+  Cite two passages as [1][3]. Only use numbers that appear in the context.
+- Be specific: keep names, dates, figures and units exactly as written."""
 
 
 def _should_fall_back(exc: Exception) -> bool:
@@ -77,9 +87,33 @@ class Generated:
     model: str  # the model in the chain that actually answered, shown in the UI
 
 
+# When every model last ran out of quota, for /api/status. A success clears it.
+AI_LIMIT_SHOWN_FOR = timedelta(minutes=15)
+_ai_limited_at: datetime | None = None
+_ai_lock = threading.Lock()
+
+
+def ai_limited_since() -> datetime | None:
+    with _ai_lock:
+        if _ai_limited_at and datetime.now(UTC) - _ai_limited_at < AI_LIMIT_SHOWN_FOR:
+            return _ai_limited_at
+    return None
+
+
+def _set_ai_limited(limited: bool) -> None:
+    global _ai_limited_at
+    with _ai_lock:
+        _ai_limited_at = datetime.now(UTC) if limited else None
+
+
+def _is_quota(exc: Exception) -> bool:
+    return isinstance(exc, genai_errors.APIError) and exc.code == 429
+
+
 def _generate(contents, system: str | None = None, chain=None) -> Generated:
     config = types.GenerateContentConfig(system_instruction=system) if system else None
     last_error: Exception | None = None
+    failures: list[Exception] = []
     for name, model in chain or _chain:
         try:
             response = model.generate_content(contents, config=config)
@@ -88,11 +122,16 @@ def _generate(contents, system: str | None = None, chain=None) -> Generated:
                 raise
             logger.warning(f"Gemini model {name} failed ({type(e).__name__}): {e}")
             last_error = e
+            failures.append(e)
             continue
         if not response.text:
             # Blocked by safety filters or no candidates: retrying another model won't help.
             raise LLMError(f"{name} returned no text")
+        if chain is None:
+            _set_ai_limited(False)
         return Generated(response.text, name)
+    if chain is None and failures and all(_is_quota(e) for e in failures):
+        _set_ai_limited(True)
     raise last_error or LLMUnavailableError()
 
 
@@ -127,7 +166,7 @@ def chat(message: str, history: list[ChatMessage]) -> Generated:
 def query_with_context(question: str, context: str, history: list[ChatMessage]) -> Generated:
     try:
         logger.debug(f"RAG query | context_length={len(context)} | history={len(history)}")
-        turn = _user(f"Context:\n{context}\n\nQuestion: {question}")
+        turn = _user(f"Context (numbered passages):\n{context}\n\nQuestion: {question}")
         answer = _generate([*_turns(history), turn], system=RAG_INSTRUCTION)
         logger.debug("RAG query response received")
         return answer
@@ -179,3 +218,62 @@ def analyze_image(image_bytes: bytes, prompt: str) -> Generated:
     except Exception as e:
         logger.error(f"Image analysis failed: {e}")
         raise _as_llm_error(e) from e
+
+
+# ── Streaming ────────────────────────────────────────────────────────────────
+
+def _stream(contents, system: str | None = None) -> tuple[str, Iterator[str]]:
+    """Start the first model in the chain that accepts the request and return its name
+    and its text as it arrives. Falling back to the next model is only possible before
+    the first piece of text: after that the visitor is already reading it."""
+    config = types.GenerateContentConfig(system_instruction=system) if system else None
+    last_error: Exception | None = None
+    failures: list[Exception] = []
+    for name, model in _chain:
+        try:
+            pieces = iter(model.generate_content_stream(contents, config=config))
+            first = next(pieces)  # quota and overload errors surface here
+        except StopIteration:
+            raise LLMError(f"{name} returned no text") from None
+        except Exception as e:
+            if not _should_fall_back(e):
+                raise
+            logger.warning(f"Gemini model {name} failed to start streaming ({type(e).__name__}): {e}")
+            last_error = e
+            failures.append(e)
+            continue
+        _set_ai_limited(False)
+
+        def text(first=first, pieces=pieces):
+            if first.text:
+                yield first.text
+            for piece in pieces:
+                if piece.text:
+                    yield piece.text
+        return name, text()
+    if failures and all(_is_quota(e) for e in failures):
+        _set_ai_limited(True)
+    raise last_error or LLMUnavailableError()
+
+
+def _typed_stream(start) -> tuple[str, Iterator[str]]:
+    try:
+        name, pieces = start()
+    except Exception as e:
+        raise _as_llm_error(e) from e
+
+    def guarded():
+        try:
+            yield from pieces
+        except Exception as e:
+            raise _as_llm_error(e) from e
+    return name, guarded()
+
+
+def stream_chat(message: str, history: list[ChatMessage]) -> tuple[str, Iterator[str]]:
+    return _typed_stream(lambda: _stream([*_turns(history), _user(message)]))
+
+
+def stream_query_with_context(question: str, context: str, history: list[ChatMessage]) -> tuple[str, Iterator[str]]:
+    turn = _user(f"Context (numbered passages):\n{context}\n\nQuestion: {question}")
+    return _typed_stream(lambda: _stream([*_turns(history), turn], system=RAG_INSTRUCTION))

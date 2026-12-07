@@ -1,147 +1,89 @@
-import { NavLink, useNavigate } from "react-router-dom";
+import { Link, NavLink, useNavigate } from "react-router-dom";
+import { useServiceStatus } from "../../api/status";
 import { useSessionContext } from "../../context/SessionContext";
-import { ChatIcon, PDFIcon, ImageIcon, SparkleIcon, PlusIcon, TrashIcon } from "../icons/Icons";
+import Wordmark from "../brand/Wordmark";
+import { ChatIcon, ImageIcon, PDFIcon, PlusIcon, SparkleIcon, TrashIcon } from "../icons/Icons";
 
-const navItems = [
-  { to: "/workspace/chat",     label: "Chat",          Icon: ChatIcon    },
-  { to: "/workspace/pdf",      label: "PDF Chat",      Icon: PDFIcon     },
-  { to: "/workspace/image",    label: "Image Query",   Icon: ImageIcon   },
-  { to: "/workspace/generate", label: "Text to Image", Icon: SparkleIcon },
+const tools = [
+  { to: "/workspace/pdf",      label: "Documents", Icon: PDFIcon,     mode: "pdf" },
+  { to: "/workspace/chat",     label: "Chat",      Icon: ChatIcon,    mode: "chat" },
+  { to: "/workspace/image",    label: "Images",    Icon: ImageIcon,   mode: "image" },
+  { to: "/workspace/generate", label: "Generate",  Icon: SparkleIcon, mode: "generate" },
 ];
+const routeFor = Object.fromEntries(tools.map((t) => [t.mode, t.to]));
+const modeLabel = { pdf: "docs", chat: "chat", image: "image", generate: "image" };
 
-const modeRouteMap = {
-  chat: "/workspace/chat",
-  pdf: "/workspace/pdf",
-  image: "/workspace/image",
-  generate: "/workspace/generate"
-};
+function ServerLine() {
+  const { server, status } = useServiceStatus();
+  const line = server === "waking" ? ["bg-wait", "Server starting"]
+    : server === "offline" ? ["bg-bad", "Server not answering"]
+    : status?.history === "unreachable" ? ["bg-wait", "History not saving"]
+    : status?.ai?.state === "limited" ? ["bg-wait", "AI answers limited"]
+    : server === "ready" ? ["bg-ok", "Server awake"] : ["bg-edge", "Checking server"];
+  return (
+    <p className="m-0 flex items-center gap-2 font-mono text-[11px] text-muted" role="status">
+      <span aria-hidden="true" className={`w-[7px] h-[7px] rounded-full ${line[0]}`} />{line[1]}
+    </p>
+  );
+}
 
 export default function Sidebar({ onClose }) {
-  const { sessions, newSession, removeSession } = useSessionContext();
+  const { sessions, historyError, removeSession } = useSessionContext();
   const navigate = useNavigate();
 
-  const handleNewChat = async () => {
-    const session = await newSession("chat");
-    if (!session) return;
-    navigate("/workspace/chat", { state: { sessionId: session.id } });
+  const openSession = (s) => {
+    navigate(routeFor[s.mode] || "/workspace/chat", { state: { sessionId: s.id, restore: true } });
     onClose?.();
   };
-
-  const handleSessionClick = (session) => {
-    const route = modeRouteMap[session.mode] || "/workspace/chat";
-    navigate(route, { state: { sessionId: session.id, restore: true } });
-    onClose?.();
+  const remove = (s) => {
+    if (window.confirm(`Delete “${s.title}”? This can’t be undone.`)) removeSession(s.id);
   };
-
-  const handleNavClick = () => {
-    onClose?.();
-  };
-
-  const handleDelete = (session) => {
-    if (window.confirm(`Delete "${session.title}"? This can't be undone.`)) removeSession(session.id);
-  };
+  const startNew = () => { navigate("/workspace/chat", { state: { fresh: Date.now() } }); onClose?.(); };
 
   return (
-    <aside className="w-[210px] bg-base border-r border-border flex flex-col h-full flex-shrink-0">
+    <aside className="w-[236px] h-full bg-side border-r border-rule flex flex-col gap-5 px-3 py-4 flex-shrink-0">
+      <Link to="/" onClick={onClose} aria-label="VisionaryX home" className="px-2 py-0.5 self-start rounded"><Wordmark className="text-[19px]" /></Link>
 
-      {/* Brand */}
-      <div className="px-4 py-4 border-b border-border">
-        <button
-          className="text-[13px] font-extrabold text-linen tracking-tight cursor-pointer hover:text-primary transition-colors
-                     bg-transparent border-none p-0"
-          onClick={() => { navigate("/"); onClose?.(); }}
-          aria-label="VisionaryX home"
-        >
-          Visionary<span className="text-primary">X</span>
-        </button>
-        <div className="text-[9px] text-hint mt-0.5">AI workspace 2.0</div>
-        <button
-          onClick={handleNewChat}
-          className="mt-3 w-full flex items-center justify-center gap-1.5 bg-primary
-                     text-linen text-[11px] font-bold py-2 rounded-lg hover:bg-orange-500
-                     active:scale-95 transition-all duration-150 border-none cursor-pointer"
-        >
-          <PlusIcon size={12} color="#FCF5EF" />
-          New chat
-        </button>
-      </div>
+      <button type="button" onClick={startNew} className="btn-outline justify-start py-2 text-[14px] bg-panel">
+        <PlusIcon /> New conversation
+      </button>
 
-      {/* Navigation */}
-      <nav className="px-2 py-3">
-        <div className="text-[9px] font-bold text-dim uppercase tracking-widest mb-1.5 px-2">
-          Navigate
-        </div>
-        {navItems.map(({ to, label, Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            onClick={handleNavClick}
-            className={({ isActive }) =>
-              `sidebar-item ${isActive ? "sidebar-item-active" : ""}`
-            }
-          >
-            {({ isActive }) => (
-              <>
-                <Icon size={14} color={isActive ? "#FE7235" : "#A495B7"} />
-                <span className="flex-1">{label}</span>
-                <span
-                  className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                  style={{ background: isActive ? "#FE7235" : "#2A2040" }}
-                />
-              </>
-            )}
+      <nav aria-label="Tools" className="flex flex-col gap-0.5">
+        {tools.map(({ to, label, Icon }) => (
+          <NavLink key={to} to={to} onClick={onClose}
+                   className={({ isActive }) => `flex items-center gap-2.5 px-2.5 py-2 rounded text-[15px] transition-colors duration-150
+                     ${isActive ? "bg-raised text-ink font-medium" : "text-muted hover:text-ink hover:bg-panel"}`}>
+            {({ isActive }) => <><Icon className={isActive ? "text-brand" : ""} />{label}</>}
           </NavLink>
         ))}
       </nav>
 
-      {/* Session History */}
-      {sessions.length > 0 && (
-        <div className="px-2 flex-1 overflow-y-auto">
-          <div className="text-[9px] font-bold text-dim uppercase tracking-widest mb-1.5 px-2 mt-2">
-            Recent
-          </div>
-          {sessions.slice(0, 12).map((s) => (
-            // A real button per session (keyboard-reachable). Delete is always shown on
-            // touch screens, appears on hover or focus elsewhere, and asks first.
-            <div
-              key={s.id}
-              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg hover:bg-surface group transition-colors"
-            >
-              <span
-                className="w-1.5 h-1.5 rounded-full flex-shrink-0"
-                style={{
-                  background: s.mode === "pdf" ? "#00C3FF"
-                    : s.mode === "image" ? "#0077FF"
-                    : s.mode === "generate" ? "#FEA735"
-                    : "#FEA735"
-                }}
-              />
-              <button
-                onClick={() => handleSessionClick(s)}
-                className="text-[11px] text-muted truncate flex-1 text-left bg-transparent border-none p-0 cursor-pointer"
-              >
-                {s.title}
+      <div className="flex-1 min-h-0 flex flex-col">
+        <h2 className="m-0 px-2.5 pb-1.5 text-[12px] font-normal text-dim">Recent</h2>
+        {historyError && <p className="m-0 px-2.5 text-[13px] leading-relaxed text-muted">History can’t be loaded right now. It will come back by itself.</p>}
+        {!historyError && sessions.length === 0 && <p className="m-0 px-2.5 text-[13px] text-dim">Your conversations will appear here.</p>}
+        <ul className="list-none m-0 p-0 overflow-y-auto flex flex-col gap-0.5">
+          {sessions.slice(0, 15).map((s) => (
+            <li key={s.id} className="group flex items-center gap-1 rounded hover:bg-panel transition-colors">
+              <button type="button" onClick={() => openSession(s)}
+                      className="flex-1 min-w-0 flex items-center justify-between gap-2 bg-transparent border-0 px-2.5 py-1.5 text-left cursor-pointer text-[14px] text-muted hover:text-ink">
+                <span className="truncate">{s.title}</span>
+                <span className="font-mono text-[11px] text-dim flex-shrink-0" aria-hidden="true">{modeLabel[s.mode]}</span>
               </button>
-              <button
-                onClick={() => handleDelete(s)}
-                aria-label={`Delete conversation: ${s.title}`}
-                className="md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity
-                           p-0.5 rounded hover:text-red-400 btn-icon"
-              >
-                <TrashIcon size={11} />
+              <button type="button" onClick={() => remove(s)} aria-label={`Delete conversation: ${s.title}`}
+                      className="md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition-opacity bg-transparent border-0
+                                 p-1.5 mr-1 rounded text-dim hover:text-bad cursor-pointer">
+                <TrashIcon size={13} />
               </button>
-            </div>
+            </li>
           ))}
-        </div>
-      )}
-
-      {/* Footer */}
-      <div className="px-4 py-3 border-t border-border mt-auto">
-        <div className="text-[9px] text-dim text-center">
-          Your history is saved in this browser only.
-        </div>
+        </ul>
       </div>
 
+      <div className="pt-3 border-t border-rule px-2 flex flex-col gap-1.5">
+        <ServerLine />
+        <p className="m-0 text-[12px] leading-relaxed text-dim">Your history is saved in this browser only. No account needed.</p>
+      </div>
     </aside>
   );
 }

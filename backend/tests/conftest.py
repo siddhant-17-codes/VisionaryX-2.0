@@ -142,6 +142,20 @@ class FakeGemini:
             return SimpleNamespace(text="What is A?\nWhat is B?\nWhat is C?")
         return SimpleNamespace(text=self.answer)
 
+    def generate_content_stream(self, contents, config=None):
+        """Like the SDK: the request is sent when iteration starts, so errors surface on next()."""
+        self.prompts.append(flatten(contents))
+        self.contents.append(contents)
+        self.configs.append(config)
+
+        def pieces():
+            if self.error:
+                raise self.error
+            words = self.answer.split(" ")
+            for i, word in enumerate(words):
+                yield SimpleNamespace(text=word + (" " if i < len(words) - 1 else ""))
+        return pieces()
+
 
 def api_error(code: int, status: str = "ERROR", message: str = "upstream message"):
     """A google-genai APIError as the SDK raises it for an HTTP error response."""
@@ -194,6 +208,18 @@ def use_chain(monkeypatch, gemini):
         monkeypatch.setattr(services.gemini_service, "_chain",
                             [(f"fake-{i}", fake) for i, fake in enumerate(fakes)])
     return install
+
+
+@pytest.fixture(autouse=True)
+def empty_index_cache():
+    import services.gemini_service
+    from core.index_cache import cache
+    from routers.status import reset_status_cache
+    services.gemini_service._set_ai_limited(False)
+    reset_status_cache()
+    cache.clear()
+    yield
+    cache.clear()
 
 
 @pytest.fixture(autouse=True)

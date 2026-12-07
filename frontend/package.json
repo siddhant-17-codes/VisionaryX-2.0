@@ -1,6 +1,6 @@
 {
   "name": "visionaryx-2",
-  "version": "2.0.1",
+  "version": "2.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,10 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource/familjen-grotesk": "^5.3.1",
+    "@fontsource/jetbrains-mono": "^5.3.1",
+    "@fontsource/newsreader": "^5.3.1",
+    "@fontsource/onest": "^5.3.2",
     "axios": "^1.6.8",
     "react": "^18.2.0",
     "react-dom": "^18.2.0",

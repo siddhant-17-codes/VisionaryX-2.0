@@ -1,3 +1,18 @@
+from datetime import UTC, datetime, time, timedelta, timezone
+
+
+def seconds_until_gemini_reset(now: datetime | None = None) -> int:
+    """Gemini's free daily quota resets at midnight Pacific time."""
+    try:
+        from zoneinfo import ZoneInfo
+        pacific = ZoneInfo("America/Los_Angeles")
+    except Exception:  # no tz database: assume standard time
+        pacific = timezone(timedelta(hours=-8))
+    now = (now or datetime.now(UTC)).astimezone(pacific)
+    reset = datetime.combine(now.date() + timedelta(days=1), time.min, tzinfo=pacific)
+    return max(60, int((reset - now).total_seconds()))
+
+
 class VisionaryXError(Exception):
     """Base exception for VisionaryX."""
     def __init__(self, message: str, status_code: int = 500):
@@ -36,12 +51,14 @@ class LLMError(VisionaryXError):
 
 
 class LLMQuotaError(VisionaryXError):
-    """Raised when every Gemini model in the fallback chain is out of quota."""
-    def __init__(self):
+    """Raised when every Gemini model in the fallback chain is out of quota. retry_after
+    is the number of seconds until the daily reset, so the page can show a local time."""
+    def __init__(self, retry_after: int | None = None):
         super().__init__(
             "The AI model's free daily quota is used up. It resets at midnight Pacific time.",
             status_code=429,
         )
+        self.retry_after = retry_after or seconds_until_gemini_reset()
 
 
 class LLMUnavailableError(VisionaryXError):
@@ -99,4 +116,12 @@ class UnsupportedFileTypeError(VisionaryXError):
         super().__init__(
             f"Unsupported file type: '{filename}'. Only PDF and DOCX are supported.",
             status_code=415,
+        )
+
+class StorageUnavailableError(VisionaryXError):
+    """Raised when saved files can't be read because the database is unreachable."""
+    def __init__(self):
+        super().__init__(
+            "Your saved files can't be reached right now. This is usually brief; try again in a minute.",
+            status_code=503,
         )

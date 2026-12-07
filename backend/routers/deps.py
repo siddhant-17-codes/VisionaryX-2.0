@@ -3,8 +3,11 @@ import re
 
 from fastapi import Header, HTTPException, UploadFile
 
+from config.logger import setup_logger
 from core.exceptions import FileTooLargeError
-from core.storage import ChatSession, load_session
+from core.storage import ChatSession, append_turn, load_session
+
+logger = setup_logger("visionaryx.deps")
 
 MB = 1024 * 1024
 MAX_DOCUMENTS = 5
@@ -44,3 +47,38 @@ def owned_session(chat_session_id: str | None, owner: str) -> ChatSession | None
     if not session:
         raise HTTPException(status_code=404, detail=f"Session '{chat_session_id}' not found.")
     return session
+
+
+class _Unreachable:
+    """The history could not be checked because storage is down. The question is still
+    answered; the turn just isn't saved, and the response says so."""
+
+    def __repr__(self) -> str:
+        return "UNREACHABLE"
+
+
+UNREACHABLE = _Unreachable()
+
+
+def lookup_session(chat_session_id: str | None, owner: str) -> ChatSession | _Unreachable | None:
+    """Like owned_session, but a storage outage gives UNREACHABLE instead of an error,
+    so the answer is not lost to it. A wrong or foreign id is still a 404."""
+    try:
+        return owned_session(chat_session_id, owner)
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.error(f"Could not load chat session {chat_session_id}; answering without saving: {e}")
+        return UNREACHABLE
+
+
+def save_turn(session, question: str, answer: str, model: str | None) -> bool:
+    """Best-effort: a failed save never costs the visitor the answer already paid for."""
+    if session is None or session is UNREACHABLE:
+        return False
+    try:
+        append_turn(session, question, answer, model)
+        return True
+    except Exception as e:
+        logger.error(f"Could not save turn to session {session.id}: {e}")
+        return False

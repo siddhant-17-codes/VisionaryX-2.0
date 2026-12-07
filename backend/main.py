@@ -13,6 +13,7 @@ from core.storage import ping_database
 from routers import chat_router, generate_router, image_router, pdf_router
 from routers.deps import MAX_REQUEST_BYTES
 from routers.sessions import router as sessions_router
+from routers.status import router as status_router
 
 settings = get_settings()
 logger = setup_logger("visionaryx.main")
@@ -26,7 +27,7 @@ logger.info(f"CORS allowed origins: {settings.origins_list}")
 app = FastAPI(
     title="VisionaryX 2.0 API",
     description="Intelligent document querying, image analysis, and AI generation platform.",
-    version="2.0.1",
+    version="2.1.0",
 )
 
 
@@ -64,6 +65,7 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Retry-After"],
 )
 
 @app.middleware("http")
@@ -86,7 +88,8 @@ async def visionaryx_error_handler(request: Request, exc: VisionaryXError):
     retry_after = getattr(exc, "retry_after", None)
     return JSONResponse(
         status_code=exc.status_code,
-        content={"error": exc.message, "type": type(exc).__name__},
+        content={"error": exc.message, "type": type(exc).__name__,
+                 **({"retry_after": retry_after} if retry_after else {})},
         headers={"Retry-After": str(retry_after)} if retry_after else None,
     )
 
@@ -106,11 +109,12 @@ app.include_router(pdf_router)
 app.include_router(image_router)
 app.include_router(generate_router)
 app.include_router(sessions_router)
+app.include_router(status_router)
 
 
 @app.get("/health", tags=["system"])
 async def health():
-    return {"status": "ok", "version": "2.0.1"}
+    return {"status": "ok", "version": "2.1.0"}
 
 
 # Plain def so FastAPI runs the blocking query in its threadpool. The keep-alive

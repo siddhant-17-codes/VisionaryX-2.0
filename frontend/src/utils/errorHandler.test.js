@@ -9,7 +9,8 @@ describe("parseApiError", () => {
   it("recognises the backend's quota error and offers no retry", () => {
     const parsed = parseApiError(backend(429, "LLMQuotaError", "The AI model's free daily quota is used up."));
     expect(parsed.type).toBe("quota");
-    expect(parsed.message).toBe("The AI model's free daily quota is used up.");
+    expect(parsed.kind).toBe("limit");
+    expect(parsed.title).toMatch(/^AI answers are back at/);
     expect(parsed.retryable).toBe(false);
   });
 

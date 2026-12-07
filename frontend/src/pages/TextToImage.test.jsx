@@ -6,6 +6,7 @@ import * as imageApi from "../api/image";
 import TextToImage from "./TextToImage";
 
 vi.mock("../api/image", () => ({ getImageStatus: vi.fn(), generateImage: vi.fn(), queryImage: vi.fn() }));
+vi.mock("../api/health", () => ({ wakeServer: vi.fn().mockResolvedValue() }));
 vi.mock("../api/sessions", () => ({
   createSession: vi.fn().mockResolvedValue({ id: "s1" }),
   getSession: vi.fn().mockRejectedValue(new Error("none")),
@@ -17,7 +18,7 @@ describe("TextToImage", () => {
   it("shows the paused state before anyone types", async () => {
     imageApi.getImageStatus.mockResolvedValue({ available: false, resumes_at: "2099-01-01T00:00:00+00:00" });
     render(<TextToImage />);
-    expect(await screen.findByText("Image generation is paused")).toBeInTheDocument();
+    expect(await screen.findByText(/New images are back at/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Paused" })).toBeDisabled();
   });
 
@@ -28,7 +29,7 @@ describe("TextToImage", () => {
     render(<TextToImage />);
     await userEvent.type(screen.getByRole("textbox"), "a red apple");
     await userEvent.click(screen.getByRole("button", { name: "Generate Image" }));
-    expect(await screen.findByText("Image generation is paused")).toBeInTheDocument();
+    expect(await screen.findByText(/New images are back at/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Paused" })).toBeDisabled();
   });
 
@@ -39,6 +40,6 @@ describe("TextToImage", () => {
     await userEvent.type(screen.getByRole("textbox"), "a red apple");
     await userEvent.click(screen.getByRole("button", { name: "Generate Image" }));
     expect(await screen.findByAltText("generated")).toBeInTheDocument();
-    expect(screen.queryByText("Image generation is paused")).toBeNull();
+    expect(screen.queryByText(/New images are back at/)).toBeNull();
   });
 });

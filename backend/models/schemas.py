@@ -26,10 +26,13 @@ def _keep_recent(history: list[ChatMessage]) -> list[ChatMessage]:
 
 History = Annotated[list[ChatMessage], AfterValidator(_keep_recent)]
 
+Match = Literal["both", "meaning", "words"]
+
 
 class ChatResponse(BaseModel):
     reply: str
     model: str | None = None  # the Gemini model that answered (after any fallback)
+    saved: bool = False       # written to the chat's history; False if storage was unreachable
 
 
 class Citation(BaseModel):
@@ -37,13 +40,39 @@ class Citation(BaseModel):
     source: str | None = None
     page: int  # 0 for DOCX, which has no pages
     section: str | None = None  # DOCX heading, when there is one
-    chunk: str
+    chunk: str  # the passage text the answer was given
+    number: int | None = None  # the [n] the answer uses for it
+    cited: bool = True  # whether the answer actually referred to it
+    match: Match | None = None  # found by meaning, by exact words, or both
+    strength: float | None = None  # 0 to 1, how highly it ranked
+
+
+class RetrievedPassage(BaseModel):
+    """One passage the search looked at, kept or not: the "how this answer was found" rows."""
+    source: str | None = None
+    page: int = 0
+    section: str | None = None
+    number: int | None = None  # set when it was passed to the model
+    match: Match
+    strength: float
+    kept: bool
+
+
+class RetrievalInfo(BaseModel):
+    mode: Literal["hybrid", "keywords"]  # keywords: the question could not be embedded just now
+    passages: list[RetrievedPassage]
 
 
 class PDFQueryResponse(BaseModel):
     answer: str
     citations: list[Citation]
     model: str | None = None
+    # "answer": written by a model. "passages": every model was out of quota or down,
+    # so the best-matching passages are returned on their own.
+    kind: Literal["answer", "passages"] = "answer"
+    resumes_at: str | None = None  # kind "passages": when written answers should be back (ISO, UTC)
+    retrieval: RetrievalInfo | None = None
+    saved: bool = False
 
 
 class ImageQueryResponse(BaseModel):

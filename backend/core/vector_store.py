@@ -3,6 +3,9 @@ from langchain_community.vectorstores import FAISS
 from config.logger import setup_logger
 from core import faiss_codec
 from core.chunker import Chunk
+from core.exceptions import StorageUnavailableError
+from core.index_cache import IndexedDocuments, cache
+from core.keyword_index import KeywordIndex
 from core.storage import faiss_index_exists, load_faiss_index, save_faiss_index
 
 logger = setup_logger("visionaryx.vector_store")
@@ -12,8 +15,19 @@ def _get_embeddings():
     from core.embeddings import get_embeddings
     return get_embeddings()
 
-def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, list[Chunk]]]):
-    """Index already-extracted chunks: (filename, chunks) per file."""
+
+def _indexed(store: FAISS, persisted: bool = True) -> IndexedDocuments:
+    """The FAISS store plus a keyword index over the same passages, in the same order."""
+    docs = [store.docstore.search(store.index_to_docstore_id[i]) for i in range(store.index.ntotal)]
+    return IndexedDocuments(store=store, keywords=KeywordIndex([d.page_content for d in docs]),
+                            docs=docs, persisted=persisted)
+
+
+def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, list[Chunk]]]) -> IndexedDocuments:
+    """Index already-extracted chunks: (filename, chunks) per file.
+
+    The index is cached in memory first and then saved to Supabase. If the save fails
+    the files can still be asked about while this server runs; `persisted` says so."""
     from langchain.schema import Document
 
     all_docs = []
@@ -26,24 +40,45 @@ def build_vector_store(session_id: str, owner_id: str, files: list[tuple[str, li
             ))
         logger.debug(f"Chunked {filename}: {len(chunks)} chunks")
 
-    embeddings = _get_embeddings()
-    store = FAISS.from_documents(all_docs, embeddings)
-    index_bytes = _serialize_store(store)
-    save_faiss_index(session_id, owner_id, index_bytes)
-    logger.info(f"Built and persisted FAISS index: {session_id} | {len(all_docs)} docs")
+    store = FAISS.from_documents(all_docs, _get_embeddings())
+    indexed = _indexed(store)
+    try:
+        save_faiss_index(session_id, owner_id, _serialize_store(store))
+    except Exception as e:
+        logger.error(f"Could not save FAISS index {session_id} (kept in memory only): {e}")
+        indexed.persisted = False
+    cache.put((session_id, owner_id), indexed)
+    logger.info(f"Built FAISS index: {session_id} | {len(all_docs)} docs | saved={indexed.persisted}")
+    return indexed
+
+
+def load_indexed_documents(session_id: str, owner_id: str) -> IndexedDocuments | None:
+    """The caller's index from memory, else from Supabase. None if it does not exist."""
+    cached = cache.get((session_id, owner_id))
+    if cached is not None:
+        return cached
+    try:
+        index_bytes = load_faiss_index(session_id, owner_id)
+    except Exception as e:
+        logger.error(f"Could not read FAISS index {session_id}: {e}")
+        raise StorageUnavailableError() from e
+    if not index_bytes:
+        return None
+    indexed = _indexed(_deserialize_store(index_bytes))
+    cache.put((session_id, owner_id), indexed)
+    logger.info(f"Loaded FAISS index from storage: {session_id}")
+    return indexed
 
 
 def load_vector_store(session_id: str, owner_id: str) -> FAISS:
-    index_bytes = load_faiss_index(session_id, owner_id)
-    if not index_bytes:
+    indexed = load_indexed_documents(session_id, owner_id)
+    if indexed is None:
         raise ValueError(f"No FAISS index found for session: {session_id}")
-    store = _deserialize_store(index_bytes)
-    logger.info(f"Loaded FAISS index: {session_id}")
-    return store
+    return indexed.store
 
 
 def session_exists(session_id: str, owner_id: str) -> bool:
-    return faiss_index_exists(session_id, owner_id)
+    return cache.get((session_id, owner_id)) is not None or faiss_index_exists(session_id, owner_id)
 
 
 def _serialize_store(store: FAISS) -> bytes:

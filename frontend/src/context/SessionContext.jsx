@@ -1,31 +1,32 @@
-import { createContext, useContext, useState, useEffect, useCallback, useRef } from "react";
-import { listSessions, createSession, deleteSession } from "../api/sessions";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
+import { createSession, deleteSession, listSessions } from "../api/sessions";
 import { isNotFound, notifyError } from "../utils/notify";
 
 const SessionContext = createContext(null);
+const REFRESH_MS = 30000;
 
 export function SessionProvider({ children }) {
-  const [sessions, setSessions]           = useState([]);
+  const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
-  const [loading, setLoading]             = useState(false);
+  const [loading, setLoading] = useState(false);
+  // When the history can't load, the sidebar says so in place; no toast every 30 s.
+  const [historyError, setHistoryError] = useState(false);
 
-  // Refresh runs every 30s; only the first failure in a row is shown.
-  const refreshFailed = useRef(false);
   const refresh = useCallback(async () => {
     try {
       setSessions(await listSessions());
-      refreshFailed.current = false;
-    } catch (e) {
-      if (!refreshFailed.current) notifyError(e, "Couldn't load your conversations.", "sessions-load");
-      refreshFailed.current = true;
+      setHistoryError(false);
+    } catch {
+      setHistoryError(true);
     }
   }, []);
 
-  // Refresh on mount and every 30s
   useEffect(() => {
     refresh();
-    const interval = setInterval(refresh, 30000);
-    return () => clearInterval(interval);
+    const interval = setInterval(refresh, REFRESH_MS);
+    // Pages announce new or renamed conversations so the list updates at once.
+    window.addEventListener("vx:sessions-changed", refresh);
+    return () => { clearInterval(interval); window.removeEventListener("vx:sessions-changed", refresh); };
   }, [refresh]);
 
   const newSession = useCallback(async (mode = "chat") => {
@@ -36,7 +37,7 @@ export function SessionProvider({ children }) {
       await refresh();
       return session;
     } catch (e) {
-      notifyError(e, "Couldn't start a new conversation.", "session-create");
+      notifyError(e, "Couldn’t start a new conversation.", "session-create");
       return null;
     } finally {
       setLoading(false);
@@ -48,7 +49,7 @@ export function SessionProvider({ children }) {
       await deleteSession(id);
     } catch (e) {
       if (!isNotFound(e)) {
-        notifyError(e, "Couldn't delete that conversation.", "session-delete");
+        notifyError(e, "Couldn’t delete that conversation.", "session-delete");
         return;
       }
     }
@@ -58,8 +59,7 @@ export function SessionProvider({ children }) {
 
   return (
     <SessionContext.Provider value={{
-      sessions, activeSessionId, setActiveSessionId,
-      newSession, removeSession, refresh, loading,
+      sessions, historyError, activeSessionId, setActiveSessionId, newSession, removeSession, refresh, loading,
     }}>
       {children}
     </SessionContext.Provider>

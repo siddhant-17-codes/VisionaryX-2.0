@@ -72,6 +72,6 @@ def test_reply_names_the_model_that_answered(client, use_chain):
     sid = client.post("/api/sessions", json={"mode": "chat"}).json()["id"]
 
     res = client.post("/api/chat", json={"message": "hi", "chat_session_id": sid}).json()
-    assert res == {"reply": "from the fallback", "model": "fake-1"}
+    assert res == {"reply": "from the fallback", "model": "fake-1", "saved": True}
     # Kept with the saved answer, so a restored conversation still shows it.
     assert client.get(f"/api/sessions/{sid}").json()["messages"][1]["model"] == "fake-1"
